@@ -1,5 +1,6 @@
 package com.freshfriesiq.orders
 
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Bundle
@@ -396,11 +397,22 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
-            val player = MediaPlayer()
-            player.setDataSource(this@MainActivity, alarmUri)
-            player.isLooping = true
-            player.prepare()
-            player.start()
+            val player = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                setDataSource(this@MainActivity, alarmUri)
+                isLooping = true
+                setOnErrorListener { _, _, _ ->
+                    stopContinuousAlarm()
+                    true
+                }
+                prepare()
+                start()
+            }
 
             mediaPlayer = player
             isAlarmPlaying = true
