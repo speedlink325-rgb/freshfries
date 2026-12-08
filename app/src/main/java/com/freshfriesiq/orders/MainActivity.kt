@@ -223,4 +223,120 @@ class MainActivity : AppCompatActivity() {
                     <div class="center" style="margin-top:6px;">شكراً لاختياركم فريش فرايز</div>
                 </body>
                 </html>
-            ""
+            """.trimIndent()
+
+            val printWebView = WebView(this)
+            printWebView.settings.defaultTextEncodingName = "UTF-8"
+            printWebView.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    if (isFinishing || isDestroyed) return
+                    try {
+                        val printManager = getSystemService(PRINT_SERVICE) as? PrintManager ?: return
+                        val jobName = "FreshFries_Order_${order.id}"
+                        val printAdapter = view?.createPrintDocumentAdapter(jobName) ?: return
+                        val attributes = PrintAttributes.Builder()
+                            .setMediaSize(PrintAttributes.MediaSize.ISO_A7)
+                            .setResolution(PrintAttributes.Resolution("POS_58MM", "Thermal POS 58mm", 203, 203))
+                            .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                            .build()
+                        printManager.print(jobName, printAdapter, attributes)
+                    } catch (e: Exception) {
+                        Toast.makeText(this@MainActivity, "خطأ أثناء الطباعة: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            printWebView.loadDataWithBaseURL(null, htmlReceipt, "text/html", "UTF-8", null)
+        } catch (e: Exception) {
+            Toast.makeText(this, "تعذر فتح الطباعة: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun fetchPendingOrders() {
+        val httpClient = client ?: OkHttpClient().also { client = it }
+        val cleanBase = baseUrl.trimEnd('/')
+        val cleanPath = if (ordersEndpoint.startsWith("/")) ordersEndpoint else "/$ordersEndpoint"
+        val url = "$cleanBase$cleanPath?api_key=$apiKey"
+
+        val request = Request.Builder()
+            .url(url)
+            .get()
+            .build()
+
+        httpClient.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                mainHandler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        tvStatus?.text = "تعذر الاتصال بالسيرفر: ${e.message ?: "خطأ شبكة"}"
+                    }
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val bodyStr = try {
+                    response.use { it.body?.string().orEmpty() }
+                } catch (e: Exception) {
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed) {
+                            tvStatus?.text = "خطأ بقراءة الرد: ${e.message}"
+                        }
+                    }
+                    return
+                }
+
+                val code = response.code
+                if (!response.isSuccessful) {
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed) {
+                            tvStatus?.text = "خطأ في استجابة السيرفر ($code)"
+                        }
+                    }
+                    return
+                }
+
+                try {
+                    val parsedOrders = parseOrdersJson(bodyStr)
+                    val pendingOnlyIds = parsedOrders
+                        .filter { it.status.equals("pending", ignoreCase = true) }
+                        .map { it.id }
+                        .toSet()
+                    val hasNewOrder = pendingOnlyIds.any { it !in knownPendingIds }
+
+                    knownPendingIds = pendingOnlyIds
+
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        try {
+                            tvStatus?.text = "متصل - معلق: ${pendingOnlyIds.size} (الكل: ${parsedOrders.size})"
+
+                            if (hasNewOrder && pendingOnlyIds.isNotEmpty()) {
+                                startContinuousAlarm()
+                            } else if (pendingOnlyIds.isEmpty()) {
+                                stopContinuousAlarm()
+                            }
+
+                            ordersList.clear()
+                            ordersList.addAll(parsedOrders)
+                            adapter?.notifyDataSetChanged()
+                        } catch (e: Exception) {
+                            stopContinuousAlarm()
+                            tvStatus?.text = "خطأ بعد التنبيه (${e.javaClass.simpleName}):${e.message}"
+                        }
+                    }
+                } catch (e: Exception) {
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed) {
+                            val snippet = bodyStr.take(80).replace("\n", " ")
+                            tvStatus?.text = "خطأ JSON (${e.javaClass.simpleName}):$snippet"
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    private fun parseOrdersJson(jsonText: String): List<OrderItem> {
+        val result = mutableListOf<OrderItem>()
+        if (jsonText.isBlank()) return result
+
+        val trimmed = jsonText.trim()
+        val array: JSONArray = if
