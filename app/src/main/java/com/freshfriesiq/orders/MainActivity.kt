@@ -269,37 +269,45 @@ class MainActivity : AppCompatActivity() {
                 val cleanPath = if (ordersEndpoint.startsWith("/")) ordersEndpoint else "/$ordersEndpoint"
                 val fullUrl = "$cleanBase$cleanPath?api_key=$apiKey"
 
-                mainHandler.post {
-                    if (!isFinishing && !isDestroyed) tvStatus?.text = "1/3 تهيئة الرابط..."
-                }
                 val url = URL(fullUrl)
-
-                mainHandler.post {
-                    if (!isFinishing && !isDestroyed) tvStatus?.text = "2/3 فتح الاتصال..."
-                }
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
-                    connectTimeout = 10000
-                    readTimeout = 10000
-                    setRequestProperty("User-Agent", "FreshFriesApp/1.0")
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    instanceFollowRedirects = true
                 }
 
-                mainHandler.post {
-                    if (!isFinishing && !isDestroyed) tvStatus?.text = "3/3 انتظار كود السيرفر..."
+                val code = try {
+                    conn.responseCode
+                } catch (t: Throwable) {
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed) {
+                            tvStatus?.text = "خطأ كود (${t.javaClass.simpleName}): ${t.message}"
+                        }
+                    }
+                    return@Thread
                 }
-                val code = conn.responseCode
 
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val bodyStr = if (stream != null) {
-                    BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
-                } else {
-                    ""
+                val bodyStr = try {
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    if (stream != null) {
+                        BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
+                    } else {
+                        ""
+                    }
+                } catch (t: Throwable) {
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed) {
+                            tvStatus?.text = "خطأ قراءة ($code / ${t.javaClass.simpleName}): ${t.message}"
+                        }
+                    }
+                    return@Thread
                 }
 
                 if (code !in 200..299) {
                     mainHandler.post {
                         if (!isFinishing && !isDestroyed) {
-                            tvStatus?.text = "رد السيرفر ($code): ${bodyStr.take(60)}"
+                            tvStatus?.text = "رد السيرفر ($code): ${bodyStr.take(70)}"
                         }
                     }
                     return@Thread
@@ -449,8 +457,8 @@ class MainActivity : AppCompatActivity() {
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     doOutput = true
-                    connectTimeout = 10000
-                    readTimeout = 10000
+                    connectTimeout = 8000
+                    readTimeout = 8000
                     setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
                 }
 
@@ -487,7 +495,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (_: Throwable) {
                 mainHandler.post {
-                    if (!isFinishing && !isDestroyed) {
+                    if (!isFinishing || isDestroyed) {
                         Toast.makeText(this@MainActivity, "فشل الاتصال بالسيرفر", Toast.LENGTH_SHORT).show()
                     }
                 }
