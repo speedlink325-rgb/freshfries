@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.print.PrintAttributes
 import android.print.PrintManager
+import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -65,25 +66,31 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
+        try {
+            setContentView(R.layout.activity_main)
 
-        tvStatus = findViewById(R.id.tvStatus)
-        btnStopAlarm = findViewById(R.id.btnStopAlarm)
-        rvOrders = findViewById(R.id.rvOrders)
+            tvStatus = findViewById(R.id.tvStatus)
+            btnStopAlarm = findViewById(R.id.btnStopAlarm)
+            rvOrders = findViewById(R.id.rvOrders)
 
-        adapter = OrdersAdapter(
-            orders = ordersList,
-            onViewClick = { order -> showOrderDialog(order) },
-            onConfirmClick = { order -> updateOrderStatus(order.id, "accepted") },
-            onReadyClick = { order -> updateOrderStatus(order.id, "ready") },
-            onCancelClick = { order -> updateOrderStatus(order.id, "cancelled") },
-            onPrintClick = { order -> printThermalReceipt(order) }
-        )
-        rvOrders.layoutManager = LinearLayoutManager(this)
-        rvOrders.adapter = adapter
+            adapter = OrdersAdapter(
+                orders = ordersList,
+                onViewClick = { order -> showOrderDialog(order) },
+                onConfirmClick = { order -> updateOrderStatus(order.id, "accepted") },
+                onReadyClick = { order -> updateOrderStatus(order.id, "ready") },
+                onCancelClick = { order -> updateOrderStatus(order.id, "cancelled") },
+                onPrintClick = { order -> printThermalReceipt(order) }
+            )
+            rvOrders.layoutManager = LinearLayoutManager(this)
+            rvOrders.adapter = adapter
 
-        btnStopAlarm.setOnClickListener {
-            stopContinuousAlarm()
+            btnStopAlarm.visibility = View.GONE
+            btnStopAlarm.setOnClickListener {
+                stopContinuousAlarm()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "خطأ في تشغيل الواجهة: ${e.message}", Toast.LENGTH_LONG).show()
+            finish()
         }
     }
 
@@ -145,74 +152,78 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun printThermalReceipt(order: OrderItem) {
-        val safeDetails = order.details
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\n", "<br>")
+        try {
+            val safeDetails = order.details
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\n", "<br>")
 
-        val htmlReceipt = """
-            <!DOCTYPE html>
-            <html dir="rtl" lang="ar">
-            <head>
-                <meta charset="UTF-8">
-                <style>
-                    @page {
-                        size: 58mm auto;
-                        margin: 1mm;
-                    }
-                    * {
-                        box-sizing: border-box;
-                        word-wrap: break-word;
-                        overflow-wrap: break-word;
-                    }
-                    body {
-                        width: 56mm;
-                        margin: 0 auto;
-                        padding: 0 1mm 8mm 1mm;
-                        font-family: Tahoma, Arial, sans-serif;
-                        font-size: 11px;
-                        line-height: 1.35;
-                        color: #000;
-                    }
-                    .center { text-align: center; }
-                    .bold { font-weight: bold; }
-                    .title { font-size: 13px; font-weight: bold; margin-bottom: 2px; }
-                    .hr { border-top: 1px dashed #000; margin: 4px 0; }
-                    .total { font-size: 12px; font-weight: bold; margin-top: 4px; }
-                </style>
-            </head>
-            <body>
-                <div class="center title">فريش فرايز - Fresh Fries</div>
-                <div class="center bold">طلب رقم #${order.id} - جاهز</div>
-                <div class="hr"></div>
-                <div><span class="bold">الزبون:</span> ${order.customerName}</div>
-                ${if (order.phone.isNotBlank()) "<div><span class=\"bold\">الهاتف:</span> ${order.phone}</div>" else ""}
-                <div class="hr"></div>
-                <div>$safeDetails</div>
-                <div class="hr"></div>
-                <div class="total">الإجمالي: ${order.total}</div>
-                <div class="center" style="margin-top:6px;">شكراً لاختياركم فريش فرايز</div>
-            </body>
-            </html>
-        """.trimIndent()
+            val htmlReceipt = """
+                <!DOCTYPE html>
+                <html dir="rtl" lang="ar">
+                <head>
+                    <meta charset="UTF-8">
+                    <style>
+                        @page {
+                            size: 58mm auto;
+                            margin: 1mm;
+                        }
+                        * {
+                            box-sizing: border-box;
+                            word-wrap: break-word;
+                            overflow-wrap: break-word;
+                        }
+                        body {
+                            width: 56mm;
+                            margin: 0 auto;
+                            padding: 0 1mm 8mm 1mm;
+                            font-family: Tahoma, Arial, sans-serif;
+                            font-size: 11px;
+                            line-height: 1.35;
+                            color: #000;
+                        }
+                        .center { text-align: center; }
+                        .bold { font-weight: bold; }
+                        .title { font-size: 13px; font-weight: bold; margin-bottom: 2px; }
+                        .hr { border-top: 1px dashed #000; margin: 4px 0; }
+                        .total { font-size: 12px; font-weight: bold; margin-top: 4px; }
+                    </style>
+                </head>
+                <body>
+                    <div class="center title">فريش فرايز - Fresh Fries</div>
+                    <div class="center bold">طلب رقم #${order.id} - جاهز</div>
+                    <div class="hr"></div>
+                    <div><span class="bold">الزبون:</span> ${order.customerName}</div>
+                    ${if (order.phone.isNotBlank()) "<div><span class=\"bold\">الهاتف:</span> ${order.phone}</div>" else ""}
+                    <div class="hr"></div>
+                    <div>$safeDetails</div>
+                    <div class="hr"></div>
+                    <div class="total">الإجمالي: ${order.total}</div>
+                    <div class="center" style="margin-top:6px;">شكراً لاختياركم فريش فرايز</div>
+                </body>
+                </html>
+            """.trimIndent()
 
-        val printWebView = WebView(this)
-        printWebView.settings.defaultTextEncodingName = "UTF-8"
-        printWebView.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView?, url: String?) {
-                val printManager = getSystemService(PRINT_SERVICE) as? PrintManager ?: return
-                val jobName = "FreshFries_Order_${order.id}"
-                val printAdapter = view?.createPrintDocumentAdapter(jobName) ?: return
-                val attributes = PrintAttributes.Builder()
-                    .setMediaSize(PrintAttributes.MediaSize.ISO_A7)
-                    .setResolution(PrintAttributes.Resolution("POS_58MM", "Thermal POS 58mm", 203, 203))
-                    .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
-                    .build()
-                printManager.print(jobName, printAdapter, attributes)
+            val printWebView = WebView(this)
+            printWebView.settings.defaultTextEncodingName = "UTF-8"
+            printWebView.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    val printManager = getSystemService(PRINT_SERVICE) as? PrintManager ?: return
+                    val jobName = "FreshFries_Order_${order.id}"
+                    val printAdapter = view?.createPrintDocumentAdapter(jobName) ?: return
+                    val attributes = PrintAttributes.Builder()
+                        .setMediaSize(PrintAttributes.MediaSize.ISO_A7)
+                        .setResolution(PrintAttributes.Resolution("POS_58MM", "Thermal POS 58mm", 203, 203))
+                        .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                        .build()
+                    printManager.print(jobName, printAdapter, attributes)
+                }
             }
+            printWebView.loadDataWithBaseURL(null, htmlReceipt, "text/html", "UTF-8", null)
+        } catch (e: Exception) {
+            Toast.makeText(this, "تعذر فتح الطباعة: ${e.message}", Toast.LENGTH_SHORT).show()
         }
-        printWebView.loadDataWithBaseURL(null, htmlReceipt, "text/html", "UTF-8", null)
     }
 
     private fun fetchPendingOrders() {
@@ -309,7 +320,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startContinuousAlarm() {
-        if (isAlarmPlaying) return
+        if (isAlarmPlaying) {
+            btnStopAlarm.visibility = View.VISIBLE
+            return
+        }
         try {
             val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -321,6 +335,7 @@ class MainActivity : AppCompatActivity() {
                 start()
             }
             isAlarmPlaying = true
+            btnStopAlarm.visibility = View.VISIBLE
         } catch (_: Exception) {
             Toast.makeText(this, "طلب جديد وصل", Toast.LENGTH_SHORT).show()
         }
@@ -336,6 +351,7 @@ class MainActivity : AppCompatActivity() {
         } finally {
             mediaPlayer = null
             isAlarmPlaying = false
+            btnStopAlarm.visibility = View.GONE
         }
     }
 
