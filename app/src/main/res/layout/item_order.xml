@@ -38,10 +38,20 @@
                 android:textColor="#1E1B4B"
                 android:textSize="14sp" />
 
+            <Button
+                android:id="@+id/btnViewOrder"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:backgroundTint="#31105F"
+                android:text="عرض الطلب"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="8dp"
                 android:orientation="horizontal">
 
                 <Button
@@ -51,7 +61,7 @@
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:backgroundTint="#581C87"
-                    android:text="تأكيد الطلب"
+                    android:text="موافقة"
                     android:textColor="#FFD500"
                     android:textStyle="bold" />
 
@@ -62,7 +72,7 @@
                     android:layout_marginStart="6dp"
                     android:layout_weight="1"
                     android:backgroundTint="#FACC15"
-                    android:text="إلغاء الطلب"
+                    android:text="رفض"
                     android:textColor="#2E0249"
                     android:textStyle="bold" />
             </LinearLayout>
