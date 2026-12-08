@@ -1,84 +1,86 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.cardview.widget.CardView xmlns:android="http://schemas.android.com/apk/res/android"
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="7dp"
-    app:cardBackgroundColor="#FFFFFF"
-    app:cardCornerRadius="14dp"
-    app:cardElevation="5dp">
+    android:layout_margin="8dp"
+    app:cardCornerRadius="10dp"
+    app:cardElevation="3dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical">
+        android:orientation="vertical"
+        android:padding="12dp">
 
         <TextView
             android:id="@+id/tvOrderHeader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="#4A148C"
-            android:paddingHorizontal="14dp"
-            android:paddingVertical="10dp"
-            android:text="طلب جديد"
-            android:textColor="#FFD500"
-            android:textSize="17sp"
+            android:textSize="16sp"
             android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvOrderStatusBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvOrderDetails"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/btnViewOrder"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="عرض الطلب" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:padding="14dp">
-
-            <TextView
-                android:id="@+id/tvOrderDetails"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="#1E1B4B"
-                android:textSize="14sp" />
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
 
             <Button
-                android:id="@+id/btnViewOrder"
-                android:layout_width="match_parent"
+                android:id="@+id/btnConfirm"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:backgroundTint="#31105F"
-                android:text="عرض الطلب"
-                android:textColor="#FFFFFF"
-                android:textStyle="bold" />
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:text="موافقة" />
 
-            <LinearLayout
-                android:layout_width="match_parent"
+            <Button
+                android:id="@+id/btnReady"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal">
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:text="جاهز"
+                android:visibility="gone" />
 
-                <Button
-                    android:id="@+id/btnConfirm"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:backgroundTint="#581C87"
-                    android:text="موافقة"
-                    android:textColor="#FFD500"
-                    android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/btnCancel"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:layout_weight="1"
-                    android:backgroundTint="#FACC15"
-                    android:text="رفض"
-                    android:textColor="#2E0249"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
+            <Button
+                android:id="@+id/btnCancel"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:text="رفض" />
         </LinearLayout>
 
-    </LinearLayout>
+        <Button
+            android:id="@+id/btnPrint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="طباعة إيصال حراري (58mm)"
+            android:visibility="gone" />
 
-</androidx.cardview.widget.CardView>
+    </LinearLayout>
+</com.google.android.material.card.MaterialCardView>
