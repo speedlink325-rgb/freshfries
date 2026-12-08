@@ -7,6 +7,7 @@ import android.os.Looper
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -66,6 +67,7 @@ class MainActivity : AppCompatActivity() {
 
         adapter = OrdersAdapter(
             orders = ordersList,
+            onViewClick = { order -> showOrderDialog(order) },
             onConfirmClick = { order -> updateOrderStatus(order.id, "confirmed") },
             onCancelClick = { order -> updateOrderStatus(order.id, "cancelled") }
         )
@@ -92,6 +94,27 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
         stopContinuousAlarm()
         mainHandler.removeCallbacks(pollRunnable)
+    }
+
+    private fun showOrderDialog(order: OrderItem) {
+        val message = buildString {
+            append("الزبون: ${order.customerName}\n")
+            if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
+            if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
+            if (order.details.isNotBlank()) append("التفاصيل:\n${order.details}")
+        }.trim()
+
+        AlertDialog.Builder(this)
+            .setTitle("تفاصيل الطلب #${order.id}")
+            .setMessage(message)
+            .setPositiveButton("موافقة") { _, _ ->
+                updateOrderStatus(order.id, "confirmed")
+            }
+            .setNegativeButton("رفض") { _, _ ->
+                updateOrderStatus(order.id, "cancelled")
+            }
+            .setNeutralButton("إغلاق", null)
+            .show()
     }
 
     private fun fetchPendingOrders() {
