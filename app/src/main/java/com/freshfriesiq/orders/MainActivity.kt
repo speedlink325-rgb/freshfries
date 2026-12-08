@@ -1,6 +1,7 @@
 package com.freshfriesiq.orders
 
 import android.media.MediaPlayer
+import android.media.RingtoneManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -185,7 +186,8 @@ class MainActivity : AppCompatActivity() {
                 <div class="center title">فريش فرايز - Fresh Fries</div>
                 <div class="center bold">طلب رقم #${order.id} - جاهز</div>
                 <div class="hr"></div>
-                <div><span class="bold">الزبون:</span> ${order.customerName}</div>${if (order.phone.isNotBlank()) "<div><span class=\"bold\">الهاتف:</span> ${order.phone}</div>" else ""}
+                <div><span class="bold">الزبون:</span> ${order.customerName}</div>
+                ${if (order.phone.isNotBlank()) "<div><span class=\"bold\">الهاتف:</span> ${order.phone}</div>" else ""}
                 <div class="hr"></div>
                 <div>$safeDetails</div>
                 <div class="hr"></div>
@@ -201,13 +203,13 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 val printManager = getSystemService(PRINT_SERVICE) as? PrintManager ?: return
                 val jobName = "FreshFries_Order_${order.id}"
-                val adapter = view?.createPrintDocumentAdapter(jobName) ?: return
+                val printAdapter = view?.createPrintDocumentAdapter(jobName) ?: return
                 val attributes = PrintAttributes.Builder()
                     .setMediaSize(PrintAttributes.MediaSize.ISO_A7)
                     .setResolution(PrintAttributes.Resolution("POS_58MM", "Thermal POS 58mm", 203, 203))
                     .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
                     .build()
-                printManager.print(jobName, adapter, attributes)
+                printManager.print(jobName, printAdapter, attributes)
             }
         }
         printWebView.loadDataWithBaseURL(null, htmlReceipt, "text/html", "UTF-8", null)
@@ -259,4 +261,123 @@ class MainActivity : AppCompatActivity() {
 
                         if (hasNewOrder && pendingOnlyIds.isNotEmpty()) {
                             startContinuousAlarm()
-                        } else if (pendingOnlyIds
+                        } else if (pendingOnlyIds.isEmpty()) {
+                            stopContinuousAlarm()
+                        }
+                    }
+                } catch (_: Exception) {
+                    runOnUiThread {
+                        tvStatus.text = "خطأ في قراءة بيانات الطلبات"
+                    }
+                }
+            }
+        })
+    }
+
+    private fun parseOrdersJson(jsonText: String): List<OrderItem> {
+        val result = mutableListOf<OrderItem>()
+        if (jsonText.isBlank()) return result
+
+        val rootObj = JSONObject(jsonText)
+        val array: JSONArray = when {
+            rootObj.has("orders") && rootObj.optJSONArray("orders") != null -> rootObj.getJSONArray("orders")
+            rootObj.has("data") && rootObj.optJSONArray("data") != null -> rootObj.getJSONArray("data")
+            else -> JSONArray()
+        }
+
+        for (i in 0 until array.length()) {
+            val itemObj = array.optJSONObject(i) ?: continue
+            val id = itemObj.optString("id", "${i + 1}")
+            val customerName = itemObj.optString("customer_name", itemObj.optString("name", "زبون"))
+            val phone = itemObj.optString("phone", "")
+            val total = itemObj.optString("total", "0")
+            val details = itemObj.optString("details", itemObj.optString("items", ""))
+            val status = itemObj.optString("status", "pending")
+
+            result.add(
+                OrderItem(
+                    id = id,
+                    customerName = customerName,
+                    phone = phone,
+                    total = total,
+                    details = details,
+                    status = status
+                )
+            )
+        }
+        return result
+    }
+
+    private fun startContinuousAlarm() {
+        if (isAlarmPlaying) return
+        try {
+            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+            mediaPlayer = MediaPlayer().apply {
+                setDataSource(this@MainActivity, alarmUri)
+                isLooping = true
+                prepare()
+                start()
+            }
+            isAlarmPlaying = true
+        } catch (_: Exception) {
+            Toast.makeText(this, "طلب جديد وصل", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun stopContinuousAlarm() {
+        try {
+            mediaPlayer?.let {
+                if (it.isPlaying) it.stop()
+                it.release()
+            }
+        } catch (_: Exception) {
+        } finally {
+            mediaPlayer = null
+            isAlarmPlaying = false
+        }
+    }
+
+    private fun updateOrderStatus(orderId: String, newStatus: String) {
+        val cleanBase = baseUrl.trimEnd('/')
+        val cleanPath = if (updateOrderEndpoint.startsWith("/")) updateOrderEndpoint else "/$updateOrderEndpoint"
+        val url = "$cleanBase$cleanPath"
+
+        val formBody = FormBody.Builder()
+            .add("api_key", apiKey)
+            .add("order_id", orderId)
+            .add("status", newStatus)
+            .build()
+
+        val request = Request.Builder()
+            .url(url)
+            .post(formBody)
+            .build()
+
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                mainHandler.post {
+                    Toast.makeText(this@MainActivity, "فشل الاتصال بالسيرفر", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val bodyText = response.body?.string().orEmpty()
+                mainHandler.post {
+                    if (response.isSuccessful && bodyText.contains("\"success\":true")) {
+                        val msg = when (newStatus) {
+                            "accepted" -> "تم قبول الطلب وهو قيد التجهيز"
+                            "ready" -> "تم تحديد الطلب كجاهز ويمكن طباعته"
+                            else -> "تم إلغاء الطلب"
+                        }
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                        fetchPendingOrders()
+                    } else {
+                        Toast.makeText(this@MainActivity, "تعذر تحديث الطلب", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        })
+    }
+}
