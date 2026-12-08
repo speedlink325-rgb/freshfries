@@ -31,6 +31,7 @@ class MainActivity : AppCompatActivity() {
 
     private val baseUrl = "https://freshfriesiq.com"
     private val ordersEndpoint = "/api_get_pending_orders.php"
+    private val updateOrderEndpoint = "/home/api_update_order.php"
     private val apiKey = "speedlink147"
     private val pollIntervalMs = 5000L
 
@@ -206,4 +207,38 @@ class MainActivity : AppCompatActivity() {
             isAlarmPlaying = false
         }
     }
+private fun updateOrderStatus(orderId: String, newStatus: String) {
+    val url = "$baseUrl$updateOrderEndpoint"
+    val formBody = okhttp3.FormBody.Builder()
+        .add("api_key", apiKey)
+        .add("order_id", orderId)
+        .add("status", newStatus)
+        .build()
+
+    val request = Request.Builder()
+        .url(url)
+        .post(formBody)
+        .build()
+
+    client.newCall(request).enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            mainHandler.post {
+                Toast.makeText(this@MainActivity, "فشل الاتصال بالسيرفر", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+            val bodyText = response.body?.string().orEmpty()
+            mainHandler.post {
+                if (response.isSuccessful && bodyText.contains("\"success\":true")) {
+                    val msg = if (newStatus == "confirmed") "تم تأكيد الطلب" else "تم إلغاء الطلب"
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                    mainHandler.post(pollRunnable)
+                } else {
+                    Toast.makeText(this@MainActivity, "تعذر تحديث الطلب", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    })
+}
 }
