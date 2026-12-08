@@ -14,10 +14,8 @@ class OrdersAdapter(
 ) : RecyclerView.Adapter<OrdersAdapter.OrderViewHolder>() {
 
     class OrderViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
-        val tvCustomerName: TextView = itemView.findViewById(R.id.tvCustomerName)
-        val tvPhone: TextView = itemView.findViewById(R.id.tvPhone)
-        val tvTotal: TextView = itemView.findViewById(R.id.tvTotal)
-        val tvDetails: TextView = itemView.findViewById(R.id.tvDetails)
+        val tvOrderHeader: TextView = itemView.findViewById(R.id.tvOrderHeader)
+        val tvOrderDetails: TextView = itemView.findViewById(R.id.tvOrderDetails)
         val btnConfirm: Button = itemView.findViewById(R.id.btnConfirm)
         val btnCancel: Button = itemView.findViewById(R.id.btnCancel)
     }
@@ -31,10 +29,15 @@ class OrdersAdapter(
     override fun onBindViewHolder(holder: OrderViewHolder, position: Int) {
         val order = orders[position]
 
-        holder.tvCustomerName.text = order.customerName
-        holder.tvPhone.text = order.phone
-        holder.tvTotal.text = order.total
-        holder.tvDetails.text = order.details
+        holder.tvOrderHeader.text = "طلب #${order.id} - ${order.customerName}"
+
+        val summaryText = buildString {
+            if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
+            if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
+            if (order.details.isNotBlank()) append("التفاصيل: ${order.details}")
+        }.trim()
+
+        holder.tvOrderDetails.text = summaryText
 
         holder.btnConfirm.setOnClickListener {
             onConfirmClick(order)
