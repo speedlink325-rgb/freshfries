@@ -63,7 +63,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 fetchPendingOrders()
             } catch (e: Exception) {
-                tvStatus?.text = "خطأ في المؤقت: ${e.javaClass.simpleName}:${e.message}"
+                tvStatus?.text = "خطأ في المؤقت: ${e.javaClass.simpleName}: ${e.message}"
             } finally {
                 if (!isFinishing && !isDestroyed) {
                     mainHandler.postDelayed(this, pollIntervalMs)
@@ -102,7 +102,7 @@ class MainActivity : AppCompatActivity() {
             client = OkHttpClient()
             tvStatus?.text = "تم تحميل الواجهة - جاري الفحص..."
         } catch (e: Exception) {
-            Toast.makeText(this, "خطأ في التهيئة: ${e.javaClass.simpleName}:${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "خطأ في التهيئة: ${e.javaClass.simpleName}: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -180,6 +180,12 @@ class MainActivity : AppCompatActivity() {
                 .replace(">", "&gt;")
                 .replace("\n", "<br>")
 
+            val phoneBlock = if (order.phone.isNotBlank()) {
+                "<div><span class=\"bold\">الهاتف:</span> ${order.phone}</div>"
+            } else {
+                ""
+            }
+
             val htmlReceipt = """
                 <!DOCTYPE html>
                 <html dir="rtl" lang="ar">
@@ -215,7 +221,8 @@ class MainActivity : AppCompatActivity() {
                     <div class="center title">فريش فرايز - Fresh Fries</div>
                     <div class="center bold">طلب رقم #${order.id} - جاهز</div>
                     <div class="hr"></div>
-                    <div><span class="bold">الزبون:</span> ${order.customerName}</div>${if (order.phone.isNotBlank()) "<div><span class=\"bold\">الهاتف:</span> ${order.phone}</div>" else ""}
+                    <div><span class="bold">الزبون:</span> ${order.customerName}</div>
+                    $phoneBlock
                     <div class="hr"></div>
                     <div>$safeDetails</div>
                     <div class="hr"></div>
@@ -319,14 +326,14 @@ class MainActivity : AppCompatActivity() {
                             adapter?.notifyDataSetChanged()
                         } catch (e: Exception) {
                             stopContinuousAlarm()
-                            tvStatus?.text = "خطأ بعد التنبيه (${e.javaClass.simpleName}):${e.message}"
+                            tvStatus?.text = "خطأ بعد التنبيه (${e.javaClass.simpleName}): ${e.message}"
                         }
                     }
                 } catch (e: Exception) {
                     mainHandler.post {
                         if (!isFinishing && !isDestroyed) {
                             val snippet = bodyStr.take(80).replace("\n", " ")
-                            tvStatus?.text = "خطأ JSON (${e.javaClass.simpleName}):$snippet"
+                            tvStatus?.text = "خطأ JSON (${e.javaClass.simpleName}): $snippet"
                         }
                     }
                 }
@@ -339,4 +346,138 @@ class MainActivity : AppCompatActivity() {
         if (jsonText.isBlank()) return result
 
         val trimmed = jsonText.trim()
-        val array: JSONArray = if
+        val array: JSONArray = if (trimmed.startsWith("[")) {
+            JSONArray(trimmed)
+        } else {
+            val rootObj = JSONObject(trimmed)
+            when {
+                rootObj.has("orders") && rootObj.optJSONArray("orders") != null -> rootObj.getJSONArray("orders")
+                rootObj.has("data") && rootObj.optJSONArray("data") != null -> rootObj.getJSONArray("data")
+                else -> JSONArray()
+            }
+        }
+
+        for (i in 0 until array.length()) {
+            val itemObj = array.optJSONObject(i) ?: continue
+            val id = itemObj.opt("id")?.toString() ?: "${i + 1}"
+            val customerName = itemObj.opt("customer_name")?.toString()
+                ?: itemObj.opt("name")?.toString()
+                ?: "زبون"
+            val phone = itemObj.opt("phone")?.toString().orEmpty()
+            val total = itemObj.opt("total")?.toString() ?: "0"
+            val details = itemObj.opt("details")?.toString()
+                ?: itemObj.opt("items")?.toString()
+                ?: ""
+            val status = itemObj.opt("status")?.toString() ?: "pending"
+
+            result.add(
+                OrderItem(
+                    id = id,
+                    customerName = customerName,
+                    phone = phone,
+                    total = total,
+                    details = details,
+                    status = status
+                )
+            )
+        }
+        return result
+    }
+
+    private fun startContinuousAlarm() {
+        if (isFinishing || isDestroyed) return
+        if (isAlarmPlaying) {
+            btnStopAlarm?.visibility = View.VISIBLE
+            return
+        }
+        try {
+            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+            if (alarmUri == null) {
+                Toast.makeText(this, "طلب جديد وصل", Toast.LENGTH_SHORT).show()
+                return
+            }
+
+            val player = MediaPlayer()
+            player.setDataSource(this@MainActivity, alarmUri)
+            player.isLooping = true
+            player.prepare()
+            player.start()
+
+            mediaPlayer = player
+            isAlarmPlaying = true
+            btnStopAlarm?.visibility = View.VISIBLE
+        } catch (_: Exception) {
+            stopContinuousAlarm()
+            Toast.makeText(this, "طلب جديد وصل", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun stopContinuousAlarm() {
+        try {
+            mediaPlayer?.let {
+                if (it.isPlaying) it.stop()
+                it.release()
+            }
+        } catch (_: Exception) {
+        } finally {
+            mediaPlayer = null
+            isAlarmPlaying = false
+            if (!isFinishing && !isDestroyed) {
+                btnStopAlarm?.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun updateOrderStatus(orderId: String, newStatus: String) {
+        val httpClient = client ?: OkHttpClient().also { client = it }
+        val cleanBase = baseUrl.trimEnd('/')
+        val cleanPath = if (updateOrderEndpoint.startsWith("/")) updateOrderEndpoint else "/$updateOrderEndpoint"
+        val url = "$cleanBase$cleanPath"
+
+        val formBody = FormBody.Builder()
+            .add("api_key", apiKey)
+            .add("order_id", orderId)
+            .add("status", newStatus)
+            .build()
+
+        val request = Request.Builder()
+            .url(url)
+            .post(formBody)
+            .build()
+
+        httpClient.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                mainHandler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this@MainActivity, "فشل الاتصال بالسيرفر", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val bodyText = try {
+                    response.use { it.body?.string().orEmpty() }
+                } catch (_: Exception) {
+                    ""
+                }
+                mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
+                    if (response.isSuccessful && bodyText.contains("\"success\":true")) {
+                        val msg = when (newStatus) {
+                            "accepted" -> "تم قبول الطلب وهو قيد التجهيز"
+                            "ready" -> "تم تحديد الطلب كجاهز ويمكن طباعته"
+                            else -> "تم إلغاء الطلب"
+                        }
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                        fetchPendingOrders()
+                    } else {
+                        Toast.makeText(this@MainActivity, "تعذر تحديث الطلب", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        })
+    }
+}
