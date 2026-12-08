@@ -12,6 +12,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -63,7 +64,11 @@ class MainActivity : AppCompatActivity() {
         btnStopAlarm = findViewById(R.id.btnStopAlarm)
         rvOrders = findViewById(R.id.rvOrders)
 
-        adapter = OrdersAdapter(ordersList)
+        adapter = OrdersAdapter(
+            orders = ordersList,
+            onConfirmClick = { order -> updateOrderStatus(order.id, "confirmed") },
+            onCancelClick = { order -> updateOrderStatus(order.id, "cancelled") }
+        )
         rvOrders.layoutManager = LinearLayoutManager(this)
         rvOrders.adapter = adapter
 
@@ -207,38 +212,42 @@ class MainActivity : AppCompatActivity() {
             isAlarmPlaying = false
         }
     }
-private fun updateOrderStatus(orderId: String, newStatus: String) {
-    val url = "$baseUrl$updateOrderEndpoint"
-    val formBody = okhttp3.FormBody.Builder()
-        .add("api_key", apiKey)
-        .add("order_id", orderId)
-        .add("status", newStatus)
-        .build()
 
-    val request = Request.Builder()
-        .url(url)
-        .post(formBody)
-        .build()
+    private fun updateOrderStatus(orderId: String, newStatus: String) {
+        val cleanBase = baseUrl.trimEnd('/')
+        val cleanPath = if (updateOrderEndpoint.startsWith("/")) updateOrderEndpoint else "/$updateOrderEndpoint"
+        val url = "$cleanBase$cleanPath"
 
-    client.newCall(request).enqueue(object : Callback {
-        override fun onFailure(call: Call, e: IOException) {
-            mainHandler.post {
-                Toast.makeText(this@MainActivity, "فشل الاتصال بالسيرفر", Toast.LENGTH_SHORT).show()
-            }
-        }
+        val formBody = FormBody.Builder()
+            .add("api_key", apiKey)
+            .add("order_id", orderId)
+            .add("status", newStatus)
+            .build()
 
-        override fun onResponse(call: Call, response: Response) {
-            val bodyText = response.body?.string().orEmpty()
-            mainHandler.post {
-                if (response.isSuccessful && bodyText.contains("\"success\":true")) {
-                    val msg = if (newStatus == "confirmed") "تم تأكيد الطلب" else "تم إلغاء الطلب"
-                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                    mainHandler.post(pollRunnable)
-                } else {
-                    Toast.makeText(this@MainActivity, "تعذر تحديث الطلب", Toast.LENGTH_SHORT).show()
+        val request = Request.Builder()
+            .url(url)
+            .post(formBody)
+            .build()
+
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                mainHandler.post {
+                    Toast.makeText(this@MainActivity, "فشل الاتصال بالسيرفر", Toast.LENGTH_SHORT).show()
                 }
             }
-        }
-    })
-}
+
+            override fun onResponse(call: Call, response: Response) {
+                val bodyText = response.body?.string().orEmpty()
+                mainHandler.post {
+                    if (response.isSuccessful && bodyText.contains("\"success\":true")) {
+                        val msg = if (newStatus == "confirmed") "تم تأكيد الطلب" else "تم إلغاء الطلب"
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                        fetchPendingOrders()
+                    } else {
+                        Toast.makeText(this@MainActivity, "تعذر تحديث الطلب", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        })
+    }
 }
