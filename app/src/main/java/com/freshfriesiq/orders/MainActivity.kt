@@ -62,8 +62,8 @@ class MainActivity : AppCompatActivity() {
             if (isFinishing || isDestroyed) return
             try {
                 fetchPendingOrders()
-            } catch (e: Exception) {
-                tvStatus?.text = "خطأ في المؤقت: ${e.javaClass.simpleName}: ${e.message}"
+            } catch (t: Throwable) {
+                tvStatus?.text = "خطأ مؤقت: ${t.javaClass.simpleName}: ${t.message}"
             } finally {
                 if (!isFinishing && !isDestroyed) {
                     mainHandler.postDelayed(this, pollIntervalMs)
@@ -99,10 +99,9 @@ class MainActivity : AppCompatActivity() {
                 stopContinuousAlarm()
             }
 
-            client = OkHttpClient()
             tvStatus?.text = "تم تحميل الواجهة - جاري الفحص..."
-        } catch (e: Exception) {
-            Toast.makeText(this, "خطأ في التهيئة: ${e.javaClass.simpleName}: ${e.message}", Toast.LENGTH_LONG).show()
+        } catch (t: Throwable) {
+            Toast.makeText(this, "خطأ تهيئة: ${t.javaClass.simpleName}: ${t.message}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -111,8 +110,8 @@ class MainActivity : AppCompatActivity() {
         try {
             mainHandler.removeCallbacks(pollRunnable)
             mainHandler.postDelayed(pollRunnable, 1200L)
-        } catch (e: Exception) {
-            tvStatus?.text = "خطأ في onResume: ${e.message}"
+        } catch (t: Throwable) {
+            tvStatus?.text = "خطأ onResume: ${t.message}"
         }
     }
 
@@ -167,8 +166,8 @@ class MainActivity : AppCompatActivity() {
             }
 
             builder.setNeutralButton("إغلاق", null).show()
-        } catch (e: Exception) {
-            Toast.makeText(this, "تعذر فتح تفاصيل الطلب: ${e.message}", Toast.LENGTH_SHORT).show()
+        } catch (t: Throwable) {
+            Toast.makeText(this, "تعذر فتح تفاصيل الطلب: ${t.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -247,99 +246,103 @@ class MainActivity : AppCompatActivity() {
                             .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
                             .build()
                         printManager.print(jobName, printAdapter, attributes)
-                    } catch (e: Exception) {
-                        Toast.makeText(this@MainActivity, "خطأ أثناء الطباعة: ${e.message}", Toast.LENGTH_SHORT).show()
+                    } catch (t: Throwable) {
+                        Toast.makeText(this@MainActivity, "خطأ أثناء الطباعة: ${t.message}", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
             printWebView.loadDataWithBaseURL(null, htmlReceipt, "text/html", "UTF-8", null)
-        } catch (e: Exception) {
-            Toast.makeText(this, "تعذر فتح الطباعة: ${e.message}", Toast.LENGTH_SHORT).show()
+        } catch (t: Throwable) {
+            Toast.makeText(this, "تعذر فتح الطباعة: ${t.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun fetchPendingOrders() {
-        val httpClient = client ?: OkHttpClient().also { client = it }
-        val cleanBase = baseUrl.trimEnd('/')
-        val cleanPath = if (ordersEndpoint.startsWith("/")) ordersEndpoint else "/$ordersEndpoint"
-        val url = "$cleanBase$cleanPath?api_key=$apiKey"
+        try {
+            tvStatus?.text = "جاري تجهيز طلب الشبكة..."
+            val httpClient = client ?: OkHttpClient().also { client = it }
+            val cleanBase = baseUrl.trimEnd('/')
+            val cleanPath = if (ordersEndpoint.startsWith("/")) ordersEndpoint else "/$ordersEndpoint"
+            val url = "$cleanBase$cleanPath?api_key=$apiKey"
 
-        val request = Request.Builder()
-            .url(url)
-            .get()
-            .build()
+            val request = Request.Builder()
+                .url(url)
+                .get()
+                .build()
 
-        httpClient.newCall(request).enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                mainHandler.post {
-                    if (!isFinishing && !isDestroyed) {
-                        tvStatus?.text = "فشل شبكة: ${e.javaClass.simpleName}: ${e.message}"
-                    }
-                }
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                val code = response.code
-                val bodyStr = try {
-                    response.use { it.body?.string().orEmpty() }
-                } catch (e: Exception) {
+            tvStatus?.text = "جاري إرسال الطلب للسيرفر..."
+            httpClient.newCall(request).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
                     mainHandler.post {
                         if (!isFinishing && !isDestroyed) {
-                            tvStatus?.text = "خطأ قراءة رد ($code): ${e.message}"
+                            tvStatus?.text = "فشل شبكة: ${e.javaClass.simpleName}: ${e.message}"
                         }
                     }
-                    return
                 }
 
-                if (!response.isSuccessful) {
-                    mainHandler.post {
-                        if (!isFinishing && !isDestroyed) {
-                            val snippet = bodyStr.take(60).replace("\n", " ")
-                            tvStatus?.text = "خطأ سيرفر ($code): $snippet"
-                        }
-                    }
-                    return
-                }
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val code = response.code
+                        val bodyStr = response.use { it.body?.string().orEmpty() }
 
-                try {
-                    val parsedOrders = parseOrdersJson(bodyStr)
-                    val pendingOnlyIds = parsedOrders
-                        .filter { it.status.equals("pending", ignoreCase = true) }
-                        .map { it.id }
-                        .toSet()
-                    val hasNewOrder = pendingOnlyIds.any { it !in knownPendingIds }
-
-                    knownPendingIds = pendingOnlyIds
-
-                    mainHandler.post {
-                        if (isFinishing || isDestroyed) return@post
-                        try {
-                            tvStatus?.text = "متصل - معلق: ${pendingOnlyIds.size} (الكل: ${parsedOrders.size})"
-
-                            if (hasNewOrder && pendingOnlyIds.isNotEmpty()) {
-                                startContinuousAlarm()
-                            } else if (pendingOnlyIds.isEmpty()) {
-                                stopContinuousAlarm()
+                        if (!response.isSuccessful) {
+                            mainHandler.post {
+                                if (!isFinishing && !isDestroyed) {
+                                    val snippet = bodyStr.take(60).replace("\n", " ")
+                                    tvStatus?.text = "خطأ سيرفر ($code): $snippet"
+                                }
                             }
-
-                            ordersList.clear()
-                            ordersList.addAll(parsedOrders)
-                            adapter?.notifyDataSetChanged()
-                        } catch (e: Exception) {
-                            stopContinuousAlarm()
-                            tvStatus?.text = "خطأ عرض (${e.javaClass.simpleName}): ${e.message}"
+                            return
                         }
-                    }
-                } catch (e: Exception) {
-                    mainHandler.post {
-                        if (!isFinishing && !isDestroyed) {
-                            val snippet = bodyStr.take(90).replace("\n", " ")
-                            tvStatus?.text = "خطأ JSON (${e.javaClass.simpleName}): $snippet"
+
+                        val parsedOrders = parseOrdersJson(bodyStr)
+                        val pendingOnlyIds = parsedOrders
+                            .filter { it.status.equals("pending", ignoreCase = true) }
+                            .map { it.id }
+                            .toSet()
+                        val hasNewOrder = pendingOnlyIds.any { it !in knownPendingIds }
+                        knownPendingIds = pendingOnlyIds
+
+                        mainHandler.post {
+                            if (isFinishing || isDestroyed) return@post
+                            try {
+                                tvStatus?.text = "متصل - معلق: ${pendingOnlyIds.size} (الكل: ${parsedOrders.size})"
+
+                                if (hasNewOrder && pendingOnlyIds.isNotEmpty()) {
+                                    startContinuousAlarm()
+                                } else if (pendingOnlyIds.isEmpty()) {
+                                    stopContinuousAlarm()
+                                }
+
+                                ordersList.clear()
+                                ordersList.addAll(parsedOrders)
+                                adapter?.notifyDataSetChanged()
+                            } catch (t: Throwable) {
+                                stopContinuousAlarm()
+                                tvStatus?.text = "خطأ عرض (${t.javaClass.simpleName}): ${t.message}"
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        mainHandler.post {
+                            if (!isFinishing && !isDestroyed) {
+                                val snippet = bodyStrSafe(response).take(80).replace("\n", " ")
+                                tvStatus?.text = "خطأ رد/JSON (${t.javaClass.simpleName}): ${t.message} | $snippet"
+                            }
                         }
                     }
                 }
-            }
-        })
+            })
+        } catch (t: Throwable) {
+            tvStatus?.text = "خطأ OkHttp (${t.javaClass.simpleName}): ${t.message}"
+        }
+    }
+
+    private fun bodyStrSafe(response: Response): String {
+        return try {
+            response.body?.string().orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
     }
 
     private fun parseOrdersJson(jsonText: String): List<OrderItem> {
@@ -410,7 +413,7 @@ class MainActivity : AppCompatActivity() {
             mediaPlayer = player
             isAlarmPlaying = true
             btnStopAlarm?.visibility = View.VISIBLE
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             stopContinuousAlarm()
             Toast.makeText(this, "طلب جديد وصل", Toast.LENGTH_SHORT).show()
         }
@@ -422,7 +425,7 @@ class MainActivity : AppCompatActivity() {
                 if (it.isPlaying) it.stop()
                 it.release()
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         } finally {
             mediaPlayer = null
             isAlarmPlaying = false
@@ -433,52 +436,56 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateOrderStatus(orderId: String, newStatus: String) {
-        val httpClient = client ?: OkHttpClient().also { client = it }
-        val cleanBase = baseUrl.trimEnd('/')
-        val cleanPath = if (updateOrderEndpoint.startsWith("/")) updateOrderEndpoint else "/$updateOrderEndpoint"
-        val url = "$cleanBase$cleanPath"
+        try {
+            val httpClient = client ?: OkHttpClient().also { client = it }
+            val cleanBase = baseUrl.trimEnd('/')
+            val cleanPath = if (updateOrderEndpoint.startsWith("/")) updateOrderEndpoint else "/$updateOrderEndpoint"
+            val url = "$cleanBase$cleanPath"
 
-        val formBody = FormBody.Builder()
-            .add("api_key", apiKey)
-            .add("order_id", orderId)
-            .add("status", newStatus)
-            .build()
+            val formBody = FormBody.Builder()
+                .add("api_key", apiKey)
+                .add("order_id", orderId)
+                .add("status", newStatus)
+                .build()
 
-        val request = Request.Builder()
-            .url(url)
-            .post(formBody)
-            .build()
+            val request = Request.Builder()
+                .url(url)
+                .post(formBody)
+                .build()
 
-        httpClient.newCall(request).enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                mainHandler.post {
-                    if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(this@MainActivity, "فشل الاتصال بالسيرفر", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                val bodyText = try {
-                    response.use { it.body?.string().orEmpty() }
-                } catch (_: Exception) {
-                    ""
-                }
-                mainHandler.post {
-                    if (isFinishing || isDestroyed) return@post
-                    if (response.isSuccessful && bodyText.contains("\"success\":true")) {
-                        val msg = when (newStatus) {
-                            "accepted" -> "تم قبول الطلب وهو قيد التجهيز"
-                            "ready" -> "تم تحديد الطلب كجاهز ويمكن طباعته"
-                            else -> "تم إلغاء الطلب"
+            httpClient.newCall(request).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed) {
+                            Toast.makeText(this@MainActivity, "فشل الاتصال بالسيرفر", Toast.LENGTH_SHORT).show()
                         }
-                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                        fetchPendingOrders()
-                    } else {
-                        Toast.makeText(this@MainActivity, "تعذر تحديث الطلب", Toast.LENGTH_SHORT).show()
                     }
                 }
-            }
-        })
+
+                override fun onResponse(call: Call, response: Response) {
+                    val bodyText = try {
+                        response.use { it.body?.string().orEmpty() }
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        if (response.isSuccessful && bodyText.contains("\"success\":true")) {
+                            val msg = when (newStatus) {
+                                "accepted" -> "تم قبول الطلب وهو قيد التجهيز"
+                                "ready" -> "تم تحديد الطلب كجاهز ويمكن طباعته"
+                                else -> "تم إلغاء الطلب"
+                            }
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                            fetchPendingOrders()
+                        } else {
+                            Toast.makeText(this@MainActivity, "تعذر تحديث الطلب", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            })
+        } catch (_: Throwable) {
+            Toast.makeText(this, "تعذر إرسال تحديث الطلب", Toast.LENGTH_SHORT).show()
+        }
     }
 }
