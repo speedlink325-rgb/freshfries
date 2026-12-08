@@ -267,19 +267,28 @@ class MainActivity : AppCompatActivity() {
             try {
                 val cleanBase = baseUrl.trimEnd('/')
                 val cleanPath = if (ordersEndpoint.startsWith("/")) ordersEndpoint else "/$ordersEndpoint"
-                val url = URL("$cleanBase$cleanPath?api_key=$apiKey")
+                val fullUrl = "$cleanBase$cleanPath?api_key=$apiKey"
 
                 mainHandler.post {
-                    if (!isFinishing && !isDestroyed) tvStatus?.text = "جاري فتح اتصال السيرفر..."
+                    if (!isFinishing && !isDestroyed) tvStatus?.text = "1/3 تهيئة الرابط..."
                 }
+                val url = URL(fullUrl)
 
+                mainHandler.post {
+                    if (!isFinishing && !isDestroyed) tvStatus?.text = "2/3 فتح الاتصال..."
+                }
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 10000
                     readTimeout = 10000
+                    setRequestProperty("User-Agent", "FreshFriesApp/1.0")
                 }
 
+                mainHandler.post {
+                    if (!isFinishing && !isDestroyed) tvStatus?.text = "3/3 انتظار كود السيرفر..."
+                }
                 val code = conn.responseCode
+
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                 val bodyStr = if (stream != null) {
                     BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
