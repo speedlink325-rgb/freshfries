@@ -4,6 +4,10 @@ import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
@@ -26,14 +30,15 @@ data class OrderItem(
     val customerName: String,
     val phone: String,
     val total: String,
-    val details: String
+    val details: String,
+    val status: String = "pending"
 )
 
 class MainActivity : AppCompatActivity() {
 
     private val baseUrl = "https://freshfriesiq.com"
     private val ordersEndpoint = "/api_get_pending_orders.php"
-    private val updateOrderEndpoint = "/home/api_update_order.php"
+    private val updateOrderEndpoint = "/api_update_order.php"
     private val apiKey = "speedlink147"
     private val pollIntervalMs = 5000L
 
@@ -68,8 +73,10 @@ class MainActivity : AppCompatActivity() {
         adapter = OrdersAdapter(
             orders = ordersList,
             onViewClick = { order -> showOrderDialog(order) },
-            onConfirmClick = { order -> updateOrderStatus(order.id, "confirmed") },
-            onCancelClick = { order -> updateOrderStatus(order.id, "cancelled") }
+            onConfirmClick = { order -> updateOrderStatus(order.id, "accepted") },
+            onReadyClick = { order -> updateOrderStatus(order.id, "ready") },
+            onCancelClick = { order -> updateOrderStatus(order.id, "cancelled") },
+            onPrintClick = { order -> printThermalReceipt(order) }
         )
         rvOrders.layoutManager = LinearLayoutManager(this)
         rvOrders.adapter = adapter
@@ -99,22 +106,107 @@ class MainActivity : AppCompatActivity() {
     private fun showOrderDialog(order: OrderItem) {
         val message = buildString {
             append("الزبون: ${order.customerName}\n")
+            append("الحالة: ${order.status}\n")
             if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
             if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
             if (order.details.isNotBlank()) append("التفاصيل:\n${order.details}")
         }.trim()
 
-        AlertDialog.Builder(this)
+        val builder = AlertDialog.Builder(this)
             .setTitle("تفاصيل الطلب #${order.id}")
             .setMessage(message)
-            .setPositiveButton("موافقة") { _, _ ->
-                updateOrderStatus(order.id, "confirmed")
+
+        when (order.status.lowercase().trim()) {
+            "accepted", "confirmed", "preparing" -> {
+                builder.setPositiveButton("جاهز") { _, _ ->
+                    updateOrderStatus(order.id, "ready")
+                }
+                builder.setNegativeButton("رفض") { _, _ ->
+                    updateOrderStatus(order.id, "cancelled")
+                }
             }
-            .setNegativeButton("رفض") { _, _ ->
-                updateOrderStatus(order.id, "cancelled")
+            "ready", "completed", "done" -> {
+                builder.setPositiveButton("طباعة") { _, _ ->
+                    printThermalReceipt(order)
+                }
             }
-            .setNeutralButton("إغلاق", null)
-            .show()
+            else -> {
+                builder.setPositiveButton("موافقة") { _, _ ->
+                    updateOrderStatus(order.id, "accepted")
+                }
+                builder.setNegativeButton("رفض") { _, _ ->
+                    updateOrderStatus(order.id, "cancelled")
+                }
+            }
+        }
+
+        builder.setNeutralButton("إغلاق", null).show()
+    }
+
+    private fun printThermalReceipt(order: OrderItem) {
+        val safeDetails = order.details
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\n", "<br>")
+
+        val htmlReceipt = """
+            <!DOCTYPE html>
+            <html dir="rtl" lang="ar">
+            <head>
+                <meta charset="UTF-8">
+                <style>
+                    @page {
+                        size: 58mm auto;
+                        margin: 2mm;
+                    }
+                    body {
+                        width: 54mm;
+                        margin: 0;
+                        padding: 0;
+                        font-family: Tahoma, Arial, sans-serif;
+                        font-size: 11px;
+                        line-height: 1.4;
+                        color: #000;
+                    }
+                    .center { text-align: center; }
+                    .bold { font-weight: bold; }
+                    .title { font-size: 14px; font-weight: bold; margin-bottom: 2px; }
+                    .hr { border-top: 1px dashed #000; margin: 5px 0; }
+                    .total { font-size: 12px; font-weight: bold; margin-top: 4px; }
+                </style>
+            </head>
+            <body>
+                <div class="center title">فريش فرايز - Fresh Fries</div>
+                <div class="center">طلب رقم #${order.id} - جاهز</div>
+                <div class="hr"></div>
+                <div><span class="bold">الزبون:</span> ${order.customerName}</div>
+                ${if (order.phone.isNotBlank()) "<div><span class=\"bold\">الهاتف:</span> ${order.phone}</div>" else ""}
+                <div class="hr"></div>
+                <div>$safeDetails</div>
+                <div class="hr"></div>
+                <div class="total">الإجمالي: ${order.total}</div>
+                <div class="center" style="margin-top:6px;">شكراً لاختياركم فريش فرايز</div>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val printWebView = WebView(this)
+        printWebView.settings.defaultTextEncodingName = "UTF-8"
+        printWebView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                val printManager = getSystemService(PRINT_SERVICE) as? PrintManager ?: return
+                val jobName = "FreshFries_Order_${order.id}"
+                val adapter = view?.createPrintDocumentAdapter(jobName) ?: return
+                val attributes = PrintAttributes.Builder()
+                    .setMediaSize(PrintAttributes.MediaSize.ISO_A7)
+                    .setResolution(PrintAttributes.Resolution("THERMAL", "Thermal Printer", 203, 203))
+                    .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                    .build()
+                printManager.print(jobName, adapter, attributes)
+            }
+        }
+        printWebView.loadDataWithBaseURL(null, htmlReceipt, "text/html", "UTF-8", null)
     }
 
     private fun fetchPendingOrders() {
@@ -147,24 +239,27 @@ class MainActivity : AppCompatActivity() {
 
                 try {
                     val parsedOrders = parseOrdersJson(bodyStr)
-                    val currentIds = parsedOrders.map { it.id }.toSet()
-                    val hasNewOrder = currentIds.any { it !in knownPendingIds }
+                    val pendingOnlyIds = parsedOrders
+                        .filter { it.status.equals("pending", ignoreCase = true) }
+                        .map { it.id }
+                        .toSet()
+                    val hasNewOrder = pendingOnlyIds.any { it !in knownPendingIds }
 
-                    knownPendingIds = currentIds
+                    knownPendingIds = pendingOnlyIds
 
                     runOnUiThread {
                         ordersList.clear()
                         ordersList.addAll(parsedOrders)
                         adapter.notifyDataSetChanged()
-                        tvStatus.text = "متصل - عدد الطلبات المعلقة: ${ordersList.size}"
+                        tvStatus.text = "متصل - عدد الطلبات المعلقة: ${pendingOnlyIds.size} (الإجمالي المعروض: ${ordersList.size})"
 
-                        if (hasNewOrder && ordersList.isNotEmpty()) {
+                        if (hasNewOrder && pendingOnlyIds.isNotEmpty()) {
                             startContinuousAlarm()
-                        } else if (ordersList.isEmpty()) {
+                        } else if (pendingOnlyIds.isEmpty()) {
                             stopContinuousAlarm()
                         }
                     }
-                } catch (ex: Exception) {
+                } catch (_: Exception) {
                     runOnUiThread {
                         tvStatus.text = "خطأ في قراءة بيانات الطلبات"
                     }
@@ -191,6 +286,7 @@ class MainActivity : AppCompatActivity() {
             val phone = itemObj.optString("phone", "")
             val total = itemObj.optString("total", "0")
             val details = itemObj.optString("details", itemObj.optString("items", ""))
+            val status = itemObj.optString("status", "pending")
 
             result.add(
                 OrderItem(
@@ -198,7 +294,8 @@ class MainActivity : AppCompatActivity() {
                     customerName = customerName,
                     phone = phone,
                     total = total,
-                    details = details
+                    details = details,
+                    status = status
                 )
             )
         }
@@ -263,7 +360,11 @@ class MainActivity : AppCompatActivity() {
                 val bodyText = response.body?.string().orEmpty()
                 mainHandler.post {
                     if (response.isSuccessful && bodyText.contains("\"success\":true")) {
-                        val msg = if (newStatus == "confirmed") "تم تأكيد الطلب" else "تم إلغاء الطلب"
+                        val msg = when (newStatus) {
+                            "accepted" -> "تم قبول الطلب وهو قيد التجهيز"
+                            "ready" -> "تم تحديد الطلب كجاهز ويمكن طباعته"
+                            else -> "تم إلغاء الطلب"
+                        }
                         Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                         fetchPendingOrders()
                     } else {
