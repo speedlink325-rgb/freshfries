@@ -158,30 +158,34 @@ class MainActivity : AppCompatActivity() {
                 <style>
                     @page {
                         size: 58mm auto;
-                        margin: 2mm;
+                        margin: 1mm;
+                    }
+                    * {
+                        box-sizing: border-box;
+                        word-wrap: break-word;
+                        overflow-wrap: break-word;
                     }
                     body {
-                        width: 54mm;
-                        margin: 0;
-                        padding: 0;
+                        width: 56mm;
+                        margin: 0 auto;
+                        padding: 0 1mm 8mm 1mm;
                         font-family: Tahoma, Arial, sans-serif;
                         font-size: 11px;
-                        line-height: 1.4;
+                        line-height: 1.35;
                         color: #000;
                     }
                     .center { text-align: center; }
                     .bold { font-weight: bold; }
-                    .title { font-size: 14px; font-weight: bold; margin-bottom: 2px; }
-                    .hr { border-top: 1px dashed #000; margin: 5px 0; }
+                    .title { font-size: 13px; font-weight: bold; margin-bottom: 2px; }
+                    .hr { border-top: 1px dashed #000; margin: 4px 0; }
                     .total { font-size: 12px; font-weight: bold; margin-top: 4px; }
                 </style>
             </head>
             <body>
                 <div class="center title">فريش فرايز - Fresh Fries</div>
-                <div class="center">طلب رقم #${order.id} - جاهز</div>
+                <div class="center bold">طلب رقم #${order.id} - جاهز</div>
                 <div class="hr"></div>
-                <div><span class="bold">الزبون:</span> ${order.customerName}</div>
-                ${if (order.phone.isNotBlank()) "<div><span class=\"bold\">الهاتف:</span> ${order.phone}</div>" else ""}
+                <div><span class="bold">الزبون:</span> ${order.customerName}</div>${if (order.phone.isNotBlank()) "<div><span class=\"bold\">الهاتف:</span> ${order.phone}</div>" else ""}
                 <div class="hr"></div>
                 <div>$safeDetails</div>
                 <div class="hr"></div>
@@ -200,7 +204,7 @@ class MainActivity : AppCompatActivity() {
                 val adapter = view?.createPrintDocumentAdapter(jobName) ?: return
                 val attributes = PrintAttributes.Builder()
                     .setMediaSize(PrintAttributes.MediaSize.ISO_A7)
-                    .setResolution(PrintAttributes.Resolution("THERMAL", "Thermal Printer", 203, 203))
+                    .setResolution(PrintAttributes.Resolution("POS_58MM", "Thermal POS 58mm", 203, 203))
                     .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
                     .build()
                 printManager.print(jobName, adapter, attributes)
@@ -255,123 +259,4 @@ class MainActivity : AppCompatActivity() {
 
                         if (hasNewOrder && pendingOnlyIds.isNotEmpty()) {
                             startContinuousAlarm()
-                        } else if (pendingOnlyIds.isEmpty()) {
-                            stopContinuousAlarm()
-                        }
-                    }
-                } catch (_: Exception) {
-                    runOnUiThread {
-                        tvStatus.text = "خطأ في قراءة بيانات الطلبات"
-                    }
-                }
-            }
-        })
-    }
-
-    private fun parseOrdersJson(jsonText: String): List<OrderItem> {
-        val result = mutableListOf<OrderItem>()
-        if (jsonText.isBlank()) return result
-
-        val rootObj = JSONObject(jsonText)
-        val array: JSONArray = when {
-            rootObj.has("orders") && rootObj.optJSONArray("orders") != null -> rootObj.getJSONArray("orders")
-            rootObj.has("data") && rootObj.optJSONArray("data") != null -> rootObj.getJSONArray("data")
-            else -> JSONArray()
-        }
-
-        for (i in 0 until array.length()) {
-            val itemObj = array.optJSONObject(i) ?: continue
-            val id = itemObj.optString("id", "${i + 1}")
-            val customerName = itemObj.optString("customer_name", itemObj.optString("name", "زبون"))
-            val phone = itemObj.optString("phone", "")
-            val total = itemObj.optString("total", "0")
-            val details = itemObj.optString("details", itemObj.optString("items", ""))
-            val status = itemObj.optString("status", "pending")
-
-            result.add(
-                OrderItem(
-                    id = id,
-                    customerName = customerName,
-                    phone = phone,
-                    total = total,
-                    details = details,
-                    status = status
-                )
-            )
-        }
-        return result
-    }
-
-    private fun startContinuousAlarm() {
-        if (isAlarmPlaying) return
-        try {
-            val alarmUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM)
-                ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
-
-            mediaPlayer = MediaPlayer().apply {
-                setDataSource(this@MainActivity, alarmUri)
-                isLooping = true
-                prepare()
-                start()
-            }
-            isAlarmPlaying = true
-        } catch (_: Exception) {
-            Toast.makeText(this, "طلب جديد وصل", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun stopContinuousAlarm() {
-        try {
-            mediaPlayer?.let {
-                if (it.isPlaying) it.stop()
-                it.release()
-            }
-        } catch (_: Exception) {
-        } finally {
-            mediaPlayer = null
-            isAlarmPlaying = false
-        }
-    }
-
-    private fun updateOrderStatus(orderId: String, newStatus: String) {
-        val cleanBase = baseUrl.trimEnd('/')
-        val cleanPath = if (updateOrderEndpoint.startsWith("/")) updateOrderEndpoint else "/$updateOrderEndpoint"
-        val url = "$cleanBase$cleanPath"
-
-        val formBody = FormBody.Builder()
-            .add("api_key", apiKey)
-            .add("order_id", orderId)
-            .add("status", newStatus)
-            .build()
-
-        val request = Request.Builder()
-            .url(url)
-            .post(formBody)
-            .build()
-
-        client.newCall(request).enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                mainHandler.post {
-                    Toast.makeText(this@MainActivity, "فشل الاتصال بالسيرفر", Toast.LENGTH_SHORT).show()
-                }
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                val bodyText = response.body?.string().orEmpty()
-                mainHandler.post {
-                    if (response.isSuccessful && bodyText.contains("\"success\":true")) {
-                        val msg = when (newStatus) {
-                            "accepted" -> "تم قبول الطلب وهو قيد التجهيز"
-                            "ready" -> "تم تحديد الطلب كجاهز ويمكن طباعته"
-                            else -> "تم إلغاء الطلب"
-                        }
-                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                        fetchPendingOrders()
-                    } else {
-                        Toast.makeText(this@MainActivity, "تعذر تحديث الطلب", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-        })
-    }
-}
+                        } else if (pendingOnlyIds
