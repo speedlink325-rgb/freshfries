@@ -59,8 +59,10 @@ class MainActivity : AppCompatActivity() {
 
     private val pollRunnable = object : Runnable {
         override fun run() {
-            fetchPendingOrders()
-            mainHandler.postDelayed(this, pollIntervalMs)
+            if (!isFinishing && !isDestroyed) {
+                fetchPendingOrders()
+                mainHandler.postDelayed(this, pollIntervalMs)
+            }
         }
     }
 
@@ -108,47 +110,51 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         stopContinuousAlarm()
-        mainHandler.removeCallbacks(pollRunnable)
+        mainHandler.removeCallbacksAndMessages(null)
     }
 
     private fun showOrderDialog(order: OrderItem) {
-        val message = buildString {
-            append("الزبون: ${order.customerName}\n")
-            append("الحالة: ${order.status}\n")
-            if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
-            if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
-            if (order.details.isNotBlank()) append("التفاصيل:\n${order.details}")
-        }.trim()
+        if (isFinishing || isDestroyed) return
+        try {
+            val message = buildString {
+                append("الزبون: ${order.customerName}\n")
+                append("الحالة: ${order.status}\n")
+                if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
+                if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
+                if (order.details.isNotBlank()) append("التفاصيل:\n${order.details}")
+            }.trim()
 
-        val builder = AlertDialog.Builder(this)
-            .setTitle("تفاصيل الطلب #${order.id}")
-            .setMessage(message)
+            val builder = AlertDialog.Builder(this)
+                .setTitle("تفاصيل الطلب #${order.id}")
+                .setMessage(message)
 
-        when (order.status.lowercase().trim()) {
-            "accepted", "confirmed", "preparing" -> {
-                builder.setPositiveButton("جاهز") { _, _ ->
-                    updateOrderStatus(order.id, "ready")
+            when (order.status.lowercase().trim()) {
+                "accepted", "confirmed", "preparing" -> {
+                    builder.setPositiveButton("جاهز") { _, _ ->
+                        updateOrderStatus(order.id, "ready")
+                    }
+                    builder.setNegativeButton("رفض") { _, _ ->
+                        updateOrderStatus(order.id, "cancelled")
+                    }
                 }
-                builder.setNegativeButton("رفض") { _, _ ->
-                    updateOrderStatus(order.id, "cancelled")
+                "ready", "completed", "done" -> {
+                    builder.setPositiveButton("طباعة") { _, _ ->
+                        printThermalReceipt(order)
+                    }
+                }
+                else -> {
+                    builder.setPositiveButton("موافقة") { _, _ ->
+                        updateOrderStatus(order.id, "accepted")
+                    }
+                    builder.setNegativeButton("رفض") { _, _ ->
+                        updateOrderStatus(order.id, "cancelled")
+                    }
                 }
             }
-            "ready", "completed", "done" -> {
-                builder.setPositiveButton("طباعة") { _, _ ->
-                    printThermalReceipt(order)
-                }
-            }
-            else -> {
-                builder.setPositiveButton("موافقة") { _, _ ->
-                    updateOrderStatus(order.id, "accepted")
-                }
-                builder.setNegativeButton("رفض") { _, _ ->
-                    updateOrderStatus(order.id, "cancelled")
-                }
-            }
+
+            builder.setNeutralButton("إغلاق", null).show()
+        } catch (_: Exception) {
         }
-
-        builder.setNeutralButton("إغلاق", null).show()
     }
 
     private fun printThermalReceipt(order: OrderItem) {
@@ -209,15 +215,19 @@ class MainActivity : AppCompatActivity() {
             printWebView.settings.defaultTextEncodingName = "UTF-8"
             printWebView.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    val printManager = getSystemService(PRINT_SERVICE) as? PrintManager ?: return
-                    val jobName = "FreshFries_Order_${order.id}"
-                    val printAdapter = view?.createPrintDocumentAdapter(jobName) ?: return
-                    val attributes = PrintAttributes.Builder()
-                        .setMediaSize(PrintAttributes.MediaSize.ISO_A7)
-                        .setResolution(PrintAttributes.Resolution("POS_58MM", "Thermal POS 58mm", 203, 203))
-                        .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
-                        .build()
-                    printManager.print(jobName, printAdapter, attributes)
+                    if (isFinishing || isDestroyed) return
+                    try {
+                        val printManager = getSystemService(PRINT_SERVICE) as? PrintManager ?: return
+                        val jobName = "FreshFries_Order_${order.id}"
+                        val printAdapter = view?.createPrintDocumentAdapter(jobName) ?: return
+                        val attributes = PrintAttributes.Builder()
+                            .setMediaSize(PrintAttributes.MediaSize.ISO_A7)
+                            .setResolution(PrintAttributes.Resolution("POS_58MM", "Thermal POS 58mm", 203, 203))
+                            .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                            .build()
+                        printManager.print(jobName, printAdapter, attributes)
+                    } catch (_: Exception) {
+                    }
                 }
             }
             printWebView.loadDataWithBaseURL(null, htmlReceipt, "text/html", "UTF-8", null)
@@ -238,18 +248,22 @@ class MainActivity : AppCompatActivity() {
 
         client.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                runOnUiThread {
-                    tvStatus.text = "تعذر الاتصال بالسيرفر: ${e.message ?: "خطأ شبكة"}"
+                mainHandler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        tvStatus.text = "تعذر الاتصال بالسيرفر: ${e.message ?: "خطأ شبكة"}"
+                    }
                 }
             }
 
             override fun onResponse(call: Call, response: Response) {
-                val bodyStr = response.body?.string().orEmpty()
+                val bodyStr = response.use { it.body?.string().orEmpty() }
                 val code = response.code
 
                 if (!response.isSuccessful) {
-                    runOnUiThread {
-                        tvStatus.text = "خطأ في استجابة السيرفر ($code)"
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed) {
+                            tvStatus.text = "خطأ في استجابة السيرفر ($code)"
+                        }
                     }
                     return
                 }
@@ -264,21 +278,28 @@ class MainActivity : AppCompatActivity() {
 
                     knownPendingIds = pendingOnlyIds
 
-                    runOnUiThread {
-                        ordersList.clear()
-                        ordersList.addAll(parsedOrders)
-                        adapter.notifyDataSetChanged()
-                        tvStatus.text = "متصل - عدد الطلبات المعلقة: ${pendingOnlyIds.size} (الإجمالي المعروض: ${ordersList.size})"
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        try {
+                            ordersList.clear()
+                            ordersList.addAll(parsedOrders)
+                            adapter.notifyDataSetChanged()
+                            tvStatus.text = "متصل - عدد الطلبات المعلقة: ${pendingOnlyIds.size} (الإجمالي المعروض: ${ordersList.size})"
 
-                        if (hasNewOrder && pendingOnlyIds.isNotEmpty()) {
-                            startContinuousAlarm()
-                        } else if (pendingOnlyIds.isEmpty()) {
-                            stopContinuousAlarm()
+                            if (hasNewOrder && pendingOnlyIds.isNotEmpty()) {
+                                startContinuousAlarm()
+                            } else if (pendingOnlyIds.isEmpty()) {
+                                stopContinuousAlarm()
+                            }
+                        } catch (_: Exception) {
+                            tvStatus.text = "خطأ في عرض الطلبات"
                         }
                     }
                 } catch (_: Exception) {
-                    runOnUiThread {
-                        tvStatus.text = "خطأ في قراءة بيانات الطلبات"
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed) {
+                            tvStatus.text = "خطأ في قراءة بيانات الطلبات"
+                        }
                     }
                 }
             }
@@ -320,20 +341,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startContinuousAlarm() {
+        if (isFinishing || isDestroyed) return
         if (isAlarmPlaying) {
             btnStopAlarm.visibility = View.VISIBLE
             return
         }
         try {
             val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
-            mediaPlayer = MediaPlayer().apply {
-                setDataSource(this@MainActivity, alarmUri)
-                isLooping = true
-                prepare()
-                start()
+            if (alarmUri == null) {
+                Toast.makeText(this, "طلب جديد وصل", Toast.LENGTH_SHORT).show()
+                return
             }
+
+            val player = MediaPlayer()
+            player.setDataSource(this@MainActivity, alarmUri)
+            player.isLooping = true
+            player.prepare()
+            player.start()
+
+            mediaPlayer = player
             isAlarmPlaying = true
             btnStopAlarm.visibility = View.VISIBLE
         } catch (_: Exception) {
@@ -351,7 +380,9 @@ class MainActivity : AppCompatActivity() {
         } finally {
             mediaPlayer = null
             isAlarmPlaying = false
-            btnStopAlarm.visibility = View.GONE
+            if (!isFinishing && !isDestroyed) {
+                btnStopAlarm.visibility = View.GONE
+            }
         }
     }
 
@@ -374,13 +405,16 @@ class MainActivity : AppCompatActivity() {
         client.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 mainHandler.post {
-                    Toast.makeText(this@MainActivity, "فشل الاتصال بالسيرفر", Toast.LENGTH_SHORT).show()
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this@MainActivity, "فشل الاتصال بالسيرفر", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
 
             override fun onResponse(call: Call, response: Response) {
-                val bodyText = response.body?.string().orEmpty()
+                val bodyText = response.use { it.body?.string().orEmpty() }
                 mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
                     if (response.isSuccessful && bodyText.contains("\"success\":true")) {
                         val msg = when (newStatus) {
                             "accepted" -> "تم قبول الطلب وهو قيد التجهيز"
