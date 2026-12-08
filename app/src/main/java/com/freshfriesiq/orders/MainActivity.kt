@@ -259,11 +259,87 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun fetchPendingOrders() {
-        mainHandler.post {
-            if (!isFinishing && !isDestroyed) {
-                tvStatus?.text = "وضع الفحص المحلي - الواجهة مستقرة"
+        val httpClient = client ?: OkHttpClient().also { client = it }
+        val cleanBase = baseUrl.trimEnd('/')
+        val cleanPath = if (ordersEndpoint.startsWith("/")) ordersEndpoint else "/$ordersEndpoint"
+        val url = "$cleanBase$cleanPath?api_key=$apiKey"
+
+        val request = Request.Builder()
+            .url(url)
+            .get()
+            .build()
+
+        httpClient.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                mainHandler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        tvStatus?.text = "فشل شبكة: ${e.javaClass.simpleName}: ${e.message}"
+                    }
+                }
             }
-        }
+
+            override fun onResponse(call: Call, response: Response) {
+                val code = response.code
+                val bodyStr = try {
+                    response.use { it.body?.string().orEmpty() }
+                } catch (e: Exception) {
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed) {
+                            tvStatus?.text = "خطأ قراءة رد ($code): ${e.message}"
+                        }
+                    }
+                    return
+                }
+
+                if (!response.isSuccessful) {
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed) {
+                            val snippet = bodyStr.take(60).replace("\n", " ")
+                            tvStatus?.text = "خطأ سيرفر ($code): $snippet"
+                        }
+                    }
+                    return
+                }
+
+                try {
+                    val parsedOrders = parseOrdersJson(bodyStr)
+                    val pendingOnlyIds = parsedOrders
+                        .filter { it.status.equals("pending", ignoreCase = true) }
+                        .map { it.id }
+                        .toSet()
+                    val hasNewOrder = pendingOnlyIds.any { it !in knownPendingIds }
+
+                    knownPendingIds = pendingOnlyIds
+
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        try {
+                            tvStatus?.text = "متصل - معلق: ${pendingOnlyIds.size} (الكل: ${parsedOrders.size})"
+
+                            if (hasNewOrder && pendingOnlyIds.isNotEmpty()) {
+                                startContinuousAlarm()
+                            } else if (pendingOnlyIds.isEmpty()) {
+                                stopContinuousAlarm()
+                            }
+
+                            ordersList.clear()
+                            ordersList.addAll(parsedOrders)
+                            adapter?.notifyDataSetChanged()
+                        } catch (e: Exception) {
+                            stopContinuousAlarm()
+                            tvStatus?.text = "خطأ عرض (${e.javaClass.simpleName}): ${e.message}"
+                        }
+                    }
+                } catch (e: Exception) {
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed) {
+                            val snippet = bodyStr.take(90).replace("\n", " ")
+                            tvStatus?.text = "خطأ JSON (${e.javaClass.simpleName}): $snippet"
+                        }
+                    }
+                }
+            }
+        })
     }
 
     private fun parseOrdersJson(jsonText: String): List<OrderItem> {
