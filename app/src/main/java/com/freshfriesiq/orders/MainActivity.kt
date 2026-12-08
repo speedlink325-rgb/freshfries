@@ -44,14 +44,14 @@ class MainActivity : AppCompatActivity() {
     private val apiKey = "speedlink147"
     private val pollIntervalMs = 5000L
 
-    private val client = OkHttpClient()
+    private var client: OkHttpClient? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ordersList = mutableListOf<OrderItem>()
-    private lateinit var adapter: OrdersAdapter
+    private var adapter: OrdersAdapter? = null
 
-    private lateinit var tvStatus: TextView
-    private lateinit var btnStopAlarm: Button
-    private lateinit var rvOrders: RecyclerView
+    private var tvStatus: TextView? = null
+    private var btnStopAlarm: Button? = null
+    private var rvOrders: RecyclerView? = null
 
     private var mediaPlayer: MediaPlayer? = null
     private var isAlarmPlaying = false
@@ -59,9 +59,15 @@ class MainActivity : AppCompatActivity() {
 
     private val pollRunnable = object : Runnable {
         override fun run() {
-            if (!isFinishing && !isDestroyed) {
+            if (isFinishing || isDestroyed) return
+            try {
                 fetchPendingOrders()
-                mainHandler.postDelayed(this, pollIntervalMs)
+            } catch (e: Exception) {
+                tvStatus?.text = "خطأ في المؤقت: ${e.javaClass.simpleName}:${e.message}"
+            } finally {
+                if (!isFinishing && !isDestroyed) {
+                    mainHandler.postDelayed(this, pollIntervalMs)
+                }
             }
         }
     }
@@ -75,7 +81,7 @@ class MainActivity : AppCompatActivity() {
             btnStopAlarm = findViewById(R.id.btnStopAlarm)
             rvOrders = findViewById(R.id.rvOrders)
 
-            adapter = OrdersAdapter(
+            val ordersAdapter = OrdersAdapter(
                 orders = ordersList,
                 onViewClick = { order -> showOrderDialog(order) },
                 onConfirmClick = { order -> updateOrderStatus(order.id, "accepted") },
@@ -83,23 +89,31 @@ class MainActivity : AppCompatActivity() {
                 onCancelClick = { order -> updateOrderStatus(order.id, "cancelled") },
                 onPrintClick = { order -> printThermalReceipt(order) }
             )
-            rvOrders.layoutManager = LinearLayoutManager(this)
-            rvOrders.adapter = adapter
+            adapter = ordersAdapter
 
-            btnStopAlarm.visibility = View.GONE
-            btnStopAlarm.setOnClickListener {
+            rvOrders?.layoutManager = LinearLayoutManager(this)
+            rvOrders?.adapter = ordersAdapter
+
+            btnStopAlarm?.visibility = View.GONE
+            btnStopAlarm?.setOnClickListener {
                 stopContinuousAlarm()
             }
+
+            client = OkHttpClient()
+            tvStatus?.text = "تم تحميل الواجهة - جاري الفحص..."
         } catch (e: Exception) {
-            Toast.makeText(this, "خطأ في تشغيل الواجهة: ${e.message}", Toast.LENGTH_LONG).show()
-            finish()
+            Toast.makeText(this, "خطأ في التهيئة: ${e.javaClass.simpleName}:${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
     override fun onResume() {
         super.onResume()
-        mainHandler.removeCallbacks(pollRunnable)
-        mainHandler.post(pollRunnable)
+        try {
+            mainHandler.removeCallbacks(pollRunnable)
+            mainHandler.postDelayed(pollRunnable, 1200L)
+        } catch (e: Exception) {
+            tvStatus?.text = "خطأ في onResume: ${e.message}"
+        }
     }
 
     override fun onPause() {
@@ -153,7 +167,8 @@ class MainActivity : AppCompatActivity() {
             }
 
             builder.setNeutralButton("إغلاق", null).show()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Toast.makeText(this, "تعذر فتح تفاصيل الطلب: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -200,8 +215,7 @@ class MainActivity : AppCompatActivity() {
                     <div class="center title">فريش فرايز - Fresh Fries</div>
                     <div class="center bold">طلب رقم #${order.id} - جاهز</div>
                     <div class="hr"></div>
-                    <div><span class="bold">الزبون:</span> ${order.customerName}</div>
-                    ${if (order.phone.isNotBlank()) "<div><span class=\"bold\">الهاتف:</span> ${order.phone}</div>" else ""}
+                    <div><span class="bold">الزبون:</span> ${order.customerName}</div>${if (order.phone.isNotBlank()) "<div><span class=\"bold\">الهاتف:</span> ${order.phone}</div>" else ""}
                     <div class="hr"></div>
                     <div>$safeDetails</div>
                     <div class="hr"></div>
@@ -226,7 +240,8 @@ class MainActivity : AppCompatActivity() {
                             .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
                             .build()
                         printManager.print(jobName, printAdapter, attributes)
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        Toast.makeText(this@MainActivity, "خطأ أثناء الطباعة: ${e.message}", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -237,6 +252,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun fetchPendingOrders() {
+        val httpClient = client ?: OkHttpClient().also { client = it }
         val cleanBase = baseUrl.trimEnd('/')
         val cleanPath = if (ordersEndpoint.startsWith("/")) ordersEndpoint else "/$ordersEndpoint"
         val url = "$cleanBase$cleanPath?api_key=$apiKey"
@@ -246,23 +262,32 @@ class MainActivity : AppCompatActivity() {
             .get()
             .build()
 
-        client.newCall(request).enqueue(object : Callback {
+        httpClient.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 mainHandler.post {
                     if (!isFinishing && !isDestroyed) {
-                        tvStatus.text = "تعذر الاتصال بالسيرفر: ${e.message ?: "خطأ شبكة"}"
+                        tvStatus?.text = "تعذر الاتصال بالسيرفر: ${e.message ?: "خطأ شبكة"}"
                     }
                 }
             }
 
             override fun onResponse(call: Call, response: Response) {
-                val bodyStr = response.use { it.body?.string().orEmpty() }
-                val code = response.code
+                val bodyStr = try {
+                    response.use { it.body?.string().orEmpty() }
+                } catch (e: Exception) {
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed) {
+                            tvStatus?.text = "خطأ بقراءة الرد: ${e.message}"
+                        }
+                    }
+                    return
+                }
 
+                val code = response.code
                 if (!response.isSuccessful) {
                     mainHandler.post {
                         if (!isFinishing && !isDestroyed) {
-                            tvStatus.text = "خطأ في استجابة السيرفر ($code)"
+                            tvStatus?.text = "خطأ في استجابة السيرفر ($code)"
                         }
                     }
                     return
@@ -281,24 +306,27 @@ class MainActivity : AppCompatActivity() {
                     mainHandler.post {
                         if (isFinishing || isDestroyed) return@post
                         try {
-                            ordersList.clear()
-                            ordersList.addAll(parsedOrders)
-                            adapter.notifyDataSetChanged()
-                            tvStatus.text = "متصل - عدد الطلبات المعلقة: ${pendingOnlyIds.size} (الإجمالي المعروض: ${ordersList.size})"
+                            tvStatus?.text = "متصل - معلق: ${pendingOnlyIds.size} (الكل: ${parsedOrders.size})"
 
                             if (hasNewOrder && pendingOnlyIds.isNotEmpty()) {
                                 startContinuousAlarm()
                             } else if (pendingOnlyIds.isEmpty()) {
                                 stopContinuousAlarm()
                             }
-                        } catch (_: Exception) {
-                            tvStatus.text = "خطأ في عرض الطلبات"
+
+                            ordersList.clear()
+                            ordersList.addAll(parsedOrders)
+                            adapter?.notifyDataSetChanged()
+                        } catch (e: Exception) {
+                            stopContinuousAlarm()
+                            tvStatus?.text = "خطأ بعد التنبيه (${e.javaClass.simpleName}):${e.message}"
                         }
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
                     mainHandler.post {
                         if (!isFinishing && !isDestroyed) {
-                            tvStatus.text = "خطأ في قراءة بيانات الطلبات"
+                            val snippet = bodyStr.take(80).replace("\n", " ")
+                            tvStatus?.text = "خطأ JSON (${e.javaClass.simpleName}):$snippet"
                         }
                     }
                 }
@@ -310,124 +338,10 @@ class MainActivity : AppCompatActivity() {
         val result = mutableListOf<OrderItem>()
         if (jsonText.isBlank()) return result
 
-        val rootObj = JSONObject(jsonText)
-        val array: JSONArray = when {
-            rootObj.has("orders") && rootObj.optJSONArray("orders") != null -> rootObj.getJSONArray("orders")
-            rootObj.has("data") && rootObj.optJSONArray("data") != null -> rootObj.getJSONArray("data")
-            else -> JSONArray()
-        }
-
-        for (i in 0 until array.length()) {
-            val itemObj = array.optJSONObject(i) ?: continue
-            val id = itemObj.optString("id", "${i + 1}")
-            val customerName = itemObj.optString("customer_name", itemObj.optString("name", "زبون"))
-            val phone = itemObj.optString("phone", "")
-            val total = itemObj.optString("total", "0")
-            val details = itemObj.optString("details", itemObj.optString("items", ""))
-            val status = itemObj.optString("status", "pending")
-
-            result.add(
-                OrderItem(
-                    id = id,
-                    customerName = customerName,
-                    phone = phone,
-                    total = total,
-                    details = details,
-                    status = status
-                )
-            )
-        }
-        return result
-    }
-
-    private fun startContinuousAlarm() {
-        if (isFinishing || isDestroyed) return
-        if (isAlarmPlaying) {
-            btnStopAlarm.visibility = View.VISIBLE
-            return
-        }
-        try {
-            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-
-            if (alarmUri == null) {
-                Toast.makeText(this, "طلب جديد وصل", Toast.LENGTH_SHORT).show()
-                return
-            }
-
-            val player = MediaPlayer()
-            player.setDataSource(this@MainActivity, alarmUri)
-            player.isLooping = true
-            player.prepare()
-            player.start()
-
-            mediaPlayer = player
-            isAlarmPlaying = true
-            btnStopAlarm.visibility = View.VISIBLE
-        } catch (_: Exception) {
-            Toast.makeText(this, "طلب جديد وصل", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun stopContinuousAlarm() {
-        try {
-            mediaPlayer?.let {
-                if (it.isPlaying) it.stop()
-                it.release()
-            }
-        } catch (_: Exception) {
-        } finally {
-            mediaPlayer = null
-            isAlarmPlaying = false
-            if (!isFinishing && !isDestroyed) {
-                btnStopAlarm.visibility = View.GONE
-            }
-        }
-    }
-
-    private fun updateOrderStatus(orderId: String, newStatus: String) {
-        val cleanBase = baseUrl.trimEnd('/')
-        val cleanPath = if (updateOrderEndpoint.startsWith("/")) updateOrderEndpoint else "/$updateOrderEndpoint"
-        val url = "$cleanBase$cleanPath"
-
-        val formBody = FormBody.Builder()
-            .add("api_key", apiKey)
-            .add("order_id", orderId)
-            .add("status", newStatus)
-            .build()
-
-        val request = Request.Builder()
-            .url(url)
-            .post(formBody)
-            .build()
-
-        client.newCall(request).enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                mainHandler.post {
-                    if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(this@MainActivity, "فشل الاتصال بالسيرفر", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                val bodyText = response.use { it.body?.string().orEmpty() }
-                mainHandler.post {
-                    if (isFinishing || isDestroyed) return@post
-                    if (response.isSuccessful && bodyText.contains("\"success\":true")) {
-                        val msg = when (newStatus) {
-                            "accepted" -> "تم قبول الطلب وهو قيد التجهيز"
-                            "ready" -> "تم تحديد الطلب كجاهز ويمكن طباعته"
-                            else -> "تم إلغاء الطلب"
-                        }
-                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                        fetchPendingOrders()
-                    } else {
-                        Toast.makeText(this@MainActivity, "تعذر تحديث الطلب", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-        })
-    }
-}
+        val trimmed = jsonText.trim()
+        val array: JSONArray = if (trimmed.startsWith("[")) {
+            JSONArray(trimmed)
+        } else {
+            val rootObj = JSONObject(trimmed)
+            when {
+                rootObj.has("orders") && rootObj.optJSONArray("orders") != null -> rootObj
