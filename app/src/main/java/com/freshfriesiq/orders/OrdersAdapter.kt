@@ -11,15 +11,20 @@ class OrdersAdapter(
     private val orders: List<OrderItem>,
     private val onViewClick: (OrderItem) -> Unit,
     private val onConfirmClick: (OrderItem) -> Unit,
-    private val onCancelClick: (OrderItem) -> Unit
+    private val onReadyClick: (OrderItem) -> Unit,
+    private val onCancelClick: (OrderItem) -> Unit,
+    private val onPrintClick: (OrderItem) -> Unit
 ) : RecyclerView.Adapter<OrdersAdapter.OrderViewHolder>() {
 
     class OrderViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         val tvOrderHeader: TextView = itemView.findViewById(R.id.tvOrderHeader)
+        val tvOrderStatusBadge: TextView = itemView.findViewById(R.id.tvOrderStatusBadge)
         val tvOrderDetails: TextView = itemView.findViewById(R.id.tvOrderDetails)
         val btnViewOrder: Button = itemView.findViewById(R.id.btnViewOrder)
         val btnConfirm: Button = itemView.findViewById(R.id.btnConfirm)
+        val btnReady: Button = itemView.findViewById(R.id.btnReady)
         val btnCancel: Button = itemView.findViewById(R.id.btnCancel)
+        val btnPrint: Button = itemView.findViewById(R.id.btnPrint)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): OrderViewHolder {
@@ -30,28 +35,47 @@ class OrdersAdapter(
 
     override fun onBindViewHolder(holder: OrderViewHolder, position: Int) {
         val order = orders[position]
+        val statusLower = order.status.lowercase().trim()
 
         holder.tvOrderHeader.text = "طلب #${order.id} - ${order.customerName}"
 
         val summaryText = buildString {
             if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
             if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
-            if (order.details.isNotBlank()) append("التفاصيل: ${order.details}")
+            if (order.details.isNotBlank()) append("التفاصيل:\n${order.details}")
         }.trim()
 
         holder.tvOrderDetails.text = summaryText
 
-        holder.btnViewOrder.setOnClickListener {
-            onViewClick(order)
+        when (statusLower) {
+            "accepted", "confirmed", "preparing" -> {
+                holder.tvOrderStatusBadge.text = "الحالة: مقبول / قيد التجهيز"
+                holder.btnConfirm.visibility = View.GONE
+                holder.btnReady.visibility = View.VISIBLE
+                holder.btnCancel.visibility = View.VISIBLE
+                holder.btnPrint.visibility = View.GONE
+            }
+            "ready", "completed", "done" -> {
+                holder.tvOrderStatusBadge.text = "الحالة: جاهز للتسليم"
+                holder.btnConfirm.visibility = View.GONE
+                holder.btnReady.visibility = View.GONE
+                holder.btnCancel.visibility = View.GONE
+                holder.btnPrint.visibility = View.VISIBLE
+            }
+            else -> {
+                holder.tvOrderStatusBadge.text = "الحالة: معلق (بانتظار الموافقة)"
+                holder.btnConfirm.visibility = View.VISIBLE
+                holder.btnReady.visibility = View.GONE
+                holder.btnCancel.visibility = View.VISIBLE
+                holder.btnPrint.visibility = View.GONE
+            }
         }
 
-        holder.btnConfirm.setOnClickListener {
-            onConfirmClick(order)
-        }
-
-        holder.btnCancel.setOnClickListener {
-            onCancelClick(order)
-        }
+        holder.btnViewOrder.setOnClickListener { onViewClick(order) }
+        holder.btnConfirm.setOnClickListener { onConfirmClick(order) }
+        holder.btnReady.setOnClickListener { onReadyClick(order) }
+        holder.btnCancel.setOnClickListener { onCancelClick(order) }
+        holder.btnPrint.setOnClickListener { onPrintClick(order) }
     }
 
     override fun getItemCount(): Int = orders.size
