@@ -134,9 +134,9 @@ class MainActivity : AppCompatActivity() {
         if (isFinishing || isDestroyed) return
         try {
             val statusLabel = when (order.status.lowercase().trim()) {
-                "accepted", "confirmed", "preparing" -> "جاري التحضير"
-                "ready", "completed", "done" -> "مكتمل"
-                "cancelled", "canceled", "rejected", "refused" -> "مرفوض"
+                "accepted", "confirmed", "preparing" -> "تم الاستلام وجاري التحضير"
+                "ready", "completed", "done" -> "تم تسليم للمندوب"
+                "cancelled", "canceled", "rejected", "refused" -> "تم الرفض"
                 else -> "معلق (بانتظار الموافقة)"
             }
 
@@ -231,8 +231,7 @@ class MainActivity : AppCompatActivity() {
                     <div class="center title">فريش فرايز - Fresh Fries</div>
                     <div class="center bold">طلب رقم #${order.id}</div>
                     <div class="hr"></div>
-                    <div><span class="bold">الزبون:</span> ${order.customerName}</div>
-                    $phoneBlock
+                    <div><span class="bold">الزبون:</span> ${order.customerName}</div>$phoneBlock
                     <div class="hr"></div>
                     <div>$safeDetails</div>
                     <div class="hr"></div>
@@ -416,117 +415,4 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
-            val player = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                setDataSource(this@MainActivity, alarmUri)
-                setVolume(1.0f, 1.0f)
-                isLooping = true
-                setOnErrorListener { _, _, _ ->
-                    stopContinuousAlarm()
-                    true
-                }
-                prepare()
-                start()
-            }
-
-            mediaPlayer = player
-            isAlarmPlaying = true
-            btnStopAlarm?.visibility = View.VISIBLE
-        } catch (_: Throwable) {
-            stopContinuousAlarm()
-            Toast.makeText(this, "طلب جديد وصل", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun stopContinuousAlarm() {
-        try {
-            mediaPlayer?.let {
-                if (it.isPlaying) it.stop()
-                it.release()
-            }
-        } catch (_: Throwable) {
-        } finally {
-            mediaPlayer = null
-            isAlarmPlaying = false
-            if (!isFinishing && !isDestroyed) {
-                btnStopAlarm?.visibility = View.GONE
-            }
-        }
-    }
-
-    private fun updateOrderStatus(orderId: String, newStatus: String) {
-        Thread {
-            var conn: HttpURLConnection? = null
-            try {
-                val cleanBase = baseUrl.trimEnd('/')
-                val cleanPath = if (updateOrderEndpoint.startsWith("/")) updateOrderEndpoint else "/$updateOrderEndpoint"
-                val url = URL("$cleanBase$cleanPath")
-
-                conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    doOutput = true
-                    connectTimeout = 10000
-                    readTimeout = 10000
-                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-                }
-
-                val postData = "api_key=" + URLEncoder.encode(apiKey, "UTF-8") +
-                    "&order_id=" + URLEncoder.encode(orderId, "UTF-8") +
-                    "&status=" + URLEncoder.encode(newStatus, "UTF-8")
-
-                OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
-                    writer.write(postData)
-                    writer.flush()
-                }
-
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val bodyText = if (stream != null) {
-                    BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
-                } else {
-                    ""
-                }
-
-                mainHandler.post {
-                    if (isFinishing || isDestroyed) return@post
-                    if (code in 200..299 && bodyText.contains("\"success\":true")) {
-                        val msg = when (newStatus) {
-                            "accepted" -> "تم قبول الطلب وهو قيد التجهيز"
-                            "ready" -> "تم تحديد الطلب كجاهز ويمكن طباعته"
-                            else -> "تم إلغاء الطلب"
-                        }
-                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                        fetchPendingOrders()
-                    } else {
-                        val shortReply = bodyText.trim().take(120)
-                        Toast.makeText(
-                            this@MainActivity,
-                            "فشل التحديث ($code): ${if (shortReply.isNotEmpty()) shortReply else "رد فارغ"}",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }
-            } catch (t: Throwable) {
-                mainHandler.post {
-                    if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(
-                            this@MainActivity,
-                            "خطأ اتصال: ${t.message ?: "غير معروف"}",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }
-            } finally {
-                try {
-                    conn?.disconnect()
-                } catch (_: Throwable) {
-                }
-            }
-        }.start()
-    }
-}
+            val player = Media
