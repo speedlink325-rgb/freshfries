@@ -1,10 +1,12 @@
 package com.freshfriesiq.orders
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -29,6 +31,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
+enum class OrderFilterTab {
+    ACTIVE,
+    COMPLETED
+}
+
 data class OrderItem(
     val id: String,
     val displayNumber: String,
@@ -48,11 +55,15 @@ class MainActivity : AppCompatActivity() {
     private val pollIntervalMs = 5000L
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val ordersList = mutableListOf<OrderItem>()
+    private val allOrders = mutableListOf<OrderItem>()
+    private val displayedOrders = mutableListOf<OrderItem>()
     private var adapter: OrdersAdapter? = null
+    private var currentTab = OrderFilterTab.ACTIVE
 
     private var tvStatus: TextView? = null
     private var btnStopAlarm: Button? = null
+    private var btnTabActive: Button? = null
+    private var btnTabCompleted: Button? = null
     private var rvOrders: RecyclerView? = null
 
     private var mediaPlayer: MediaPlayer? = null
@@ -84,11 +95,17 @@ class MainActivity : AppCompatActivity() {
 
             tvStatus = findViewById(R.id.tvStatus)
             btnStopAlarm = findViewById(R.id.btnStopAlarm)
+            btnTabActive = findViewById(R.id.btnTabActive)
+            btnTabCompleted = findViewById(R.id.btnTabCompleted)
             rvOrders = findViewById(R.id.rvOrders)
 
+            btnTabActive?.setOnClickListener { switchTab(OrderFilterTab.ACTIVE) }
+            btnTabCompleted?.setOnClickListener { switchTab(OrderFilterTab.COMPLETED) }
+
             val ordersAdapter = OrdersAdapter(
-                orders = ordersList,
+                orders = displayedOrders,
                 onViewClick = { order -> showOrderDialog(order) },
+                onWhatsAppClick = { order -> openWhatsAppChat(order) },
                 onConfirmClick = { order -> updateOrderStatus(order.id, "preparing") },
                 onReadyClick = { order -> updateOrderStatus(order.id, "ready") },
                 onCancelClick = { order -> updateOrderStatus(order.id, "cancelled") },
@@ -104,6 +121,7 @@ class MainActivity : AppCompatActivity() {
                 stopContinuousAlarm()
             }
 
+            updateTabUiState()
             tvStatus?.text = "جاري الاتصال بالسيرفر..."
         } catch (t: Throwable) {
             Toast.makeText(this, "خطأ في تشغيل التطبيق: ${t.message}", Toast.LENGTH_LONG).show()
@@ -131,12 +149,89 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacksAndMessages(null)
     }
 
+    private fun switchTab(tab: OrderFilterTab) {
+        currentTab = tab
+        updateTabUiState()
+        refreshDisplayedOrders()
+    }
+
+    private fun isCompletedOrder(status: String): Boolean {
+        val s = status.lowercase().trim()
+        return s == "completed" || s == "done" || s == "delivered"
+    }
+
+    private fun updateTabUiState() {
+        val activeCount = allOrders.count { !isCompletedOrder(it.status) }
+        val completedCount = allOrders.count { isCompletedOrder(it.status) }
+
+        btnTabActive?.text = "الطلبات النشطة ($activeCount)"
+        btnTabCompleted?.text = "الطلبات المكتملة ($completedCount)"
+
+        if (currentTab == OrderFilterTab.ACTIVE) {
+            btnTabActive?.setBackgroundColor(0xFFFFD500.toInt())
+            btnTabActive?.setTextColor(0xFF2E0249.toInt())
+            btnTabCompleted?.setBackgroundColor(0xFF6D28D9.toInt())
+            btnTabCompleted?.setTextColor(0xFFFFFFFF.toInt())
+        } else {
+            btnTabCompleted?.setBackgroundColor(0xFFFFD500.toInt())
+            btnTabCompleted?.setTextColor(0xFF2E0249.toInt())
+            btnTabActive?.setBackgroundColor(0xFF6D28D9.toInt())
+            btnTabActive?.setTextColor(0xFFFFFFFF.toInt())
+        }
+    }
+
+    private fun refreshDisplayedOrders() {
+        val filtered = when (currentTab) {
+            OrderFilterTab.ACTIVE -> allOrders.filter { !isCompletedOrder(it.status) }
+            OrderFilterTab.COMPLETED -> allOrders.filter { isCompletedOrder(it.status) }
+        }
+        displayedOrders.clear()
+        displayedOrders.addAll(filtered)
+        adapter?.notifyDataSetChanged()
+    }
+
+    private fun normalizeIraqPhone(rawPhone: String): String {
+        val digitsOnly = rawPhone.filter { it.isDigit() }
+        if (digitsOnly.isBlank()) return ""
+        return when {
+            digitsOnly.startsWith("964") -> digitsOnly
+            digitsOnly.startsWith("00964") -> digitsOnly.removePrefix("00")
+            digitsOnly.startsWith("0") -> "964" + digitsOnly.removePrefix("0")
+            else -> "964$digitsOnly"
+        }
+    }
+
+    private fun openWhatsAppChat(order: OrderItem) {
+        try {
+            val waPhone = normalizeIraqPhone(order.phone)
+            if (waPhone.isBlank()) {
+                Toast.makeText(this, "رقم هاتف الزبون غير متوفر", Toast.LENGTH_SHORT).show()
+                return
+            }
+
+            val message = buildString {
+                append("مرحباً ${order.customerName}،\n")
+                append("بخصوص طلبك رقم #${order.displayNumber} من فريش فرايز.\n")
+                if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
+                append("نحن بخدمتك.")
+            }.trim()
+
+            val encodedMsg = URLEncoder.encode(message, "UTF-8")
+            val uri = Uri.parse("https://wa.me/$waPhone?text=$encodedMsg")
+            val intent = Intent(Intent.ACTION_VIEW, uri)
+            startActivity(intent)
+        } catch (t: Throwable) {
+            Toast.makeText(this, "تعذر فتح واتساب: ${t.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun showOrderDialog(order: OrderItem) {
         if (isFinishing || isDestroyed) return
         try {
             val statusLabel = when (order.status.lowercase().trim()) {
                 "accepted", "confirmed", "preparing" -> "تم الاستلام وجاري التحضير"
-                "ready", "completed", "done" -> "مكتمل"
+                "ready", "handed_to_driver" -> "تم تسليم للمندوب"
+                "completed", "done" -> "مكتمل"
                 "cancelled", "canceled", "rejected", "refused" -> "تم الرفض"
                 else -> "معلق (بانتظار الموافقة)"
             }
@@ -154,7 +249,7 @@ class MainActivity : AppCompatActivity() {
                 .setMessage(message)
 
             when (order.status.lowercase().trim()) {
-                "accepted", "confirmed", "preparing" -> {
+                "accepted", "confirmed", "preparing", "ready", "handed_to_driver" -> {
                     builder.setPositiveButton("طباعة") { _, _ ->
                         printThermalReceipt(order)
                     }
@@ -162,7 +257,7 @@ class MainActivity : AppCompatActivity() {
                         updateOrderStatus(order.id, "ready")
                     }
                 }
-                "ready", "completed", "done" -> {
+                "completed", "done" -> {
                     builder.setPositiveButton("طباعة") { _, _ ->
                         printThermalReceipt(order)
                     }
@@ -177,7 +272,15 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            builder.setNeutralButton("إغلاق", null).show()
+            if (order.phone.isNotBlank()) {
+                builder.setNeutralButton("واتساب") { _, _ ->
+                    openWhatsAppChat(order)
+                }
+            } else {
+                builder.setNeutralButton("إغلاق", null)
+            }
+
+            builder.show()
         } catch (t: Throwable) {
             Toast.makeText(this, "تعذر فتح تفاصيل الطلب: ${t.message}", Toast.LENGTH_SHORT).show()
         }
@@ -316,8 +419,6 @@ class MainActivity : AppCompatActivity() {
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
                     try {
-                        tvStatus?.text = "متصل - معلق: ${pendingOnlyIds.size} (الكل: ${parsedOrders.size})"
-
                         if (hasNewOrder && pendingOnlyIds.isNotEmpty()) {
                             startContinuousAlarm()
                         } else if (pendingOnlyIds.isEmpty()) {
@@ -325,9 +426,9 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         val serverIds = parsedOrders.map { it.id }.toSet()
-                        val keptLocalActiveOrders = ordersList.filter { local ->
+                        val keptLocalActiveOrders = allOrders.filter { local ->
                             val st = local.status.lowercase().trim()
-                            (st == "accepted" || st == "confirmed" || st == "preparing" || st == "ready" || st == "completed" || st == "done") &&
+                            (st == "accepted" || st == "confirmed" || st == "preparing" || st == "ready" || st == "handed_to_driver" || st == "completed" || st == "done") &&
                                 local.id !in serverIds
                         }
 
@@ -339,9 +440,15 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
 
-                        ordersList.clear()
-                        ordersList.addAll(mergedList)
-                        adapter?.notifyDataSetChanged()
+                        allOrders.clear()
+                        allOrders.addAll(mergedList)
+
+                        val activeCount = allOrders.count { !isCompletedOrder(it.status) }
+                        val completedCount = allOrders.count { isCompletedOrder(it.status) }
+                        tvStatus?.text = "متصل - معلق: ${pendingOnlyIds.size} | نشط: $activeCount | مكتمل: $completedCount"
+
+                        updateTabUiState()
+                        refreshDisplayedOrders()
                     } catch (t: Throwable) {
                         stopContinuousAlarm()
                         tvStatus?.text = "خطأ عرض البيانات: ${t.message}"
@@ -539,14 +646,15 @@ class MainActivity : AppCompatActivity() {
                             Toast.LENGTH_SHORT
                         ).show()
 
-                        val idx = ordersList.indexOfFirst { it.id == orderId }
+                        val idx = allOrders.indexOfFirst { it.id == orderId }
                         if (idx != -1) {
                             if (newStatus.equals("cancelled", ignoreCase = true)) {
-                                ordersList.removeAt(idx)
+                                allOrders.removeAt(idx)
                             } else {
-                                ordersList[idx] = ordersList[idx].copy(status = newStatus)
+                                allOrders[idx] = allOrders[idx].copy(status = newStatus)
                             }
-                            adapter?.notifyDataSetChanged()
+                            updateTabUiState()
+                            refreshDisplayedOrders()
                         }
 
                         knownPendingIds = knownPendingIds - orderId
