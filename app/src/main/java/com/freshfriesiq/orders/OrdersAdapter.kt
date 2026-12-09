@@ -76,6 +76,7 @@ class OrdersAdapter(
         holder.tvOrderStatusBadge.setPadding(16, 6, 16, 6)
 
         val detailsText = buildString {
+            if (order.orderDateTime.isNotBlank()) append("الوقت والتاريخ: ${order.orderDateTime}\n")
             if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
             if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
             if (order.details.isNotBlank()) append(order.details)
