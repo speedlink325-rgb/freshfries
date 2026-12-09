@@ -4,8 +4,11 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_margin="8dp"
-    app:cardCornerRadius="10dp"
-    app:cardElevation="3dp">
+    app:cardBackgroundColor="#FFFFFF"
+    app:cardCornerRadius="12dp"
+    app:cardElevation="3dp"
+    app:strokeColor="#E5E7EB"
+    app:strokeWidth="1dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -17,41 +20,76 @@
             android:id="@+id/tvOrderHeader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:textColor="#111827"
             android:textSize="16sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/tvOrderStatusBadge"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvOrderStatusBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvOrderTiming"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:gravity="end"
+                android:textColor="#4B5563"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/tvOrderDetails"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
+            android:lineSpacingExtra="2dp"
+            android:textColor="#1F2937"
             android:textSize="14sp" />
 
-        <Button
-            android:id="@+id/btnViewOrder"
+        <!-- الصف الأول: عرض الطلب + واتساب -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="عرض الطلب" />
+            android:orientation="horizontal">
 
-        <Button
-            android:id="@+id/btnWhatsApp"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:backgroundTint="#16A34A"
-            android:text="مراسلة الزبون عبر واتساب"
-            android:textColor="#FFFFFF"
-            android:textStyle="bold" />
+            <Button
+                android:id="@+id/btnViewOrder"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:backgroundTint="#6A2F7F"
+                android:text="عرض الطلب"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
 
+            <Button
+                android:id="@+id/btnWhatsApp"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:backgroundTint="#16A34A"
+                android:text="واتساب"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- الصف الثاني: موافقة / رفض أو جاهز / طباعة -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -64,7 +102,10 @@
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
-                android:text="موافقة" />
+                android:backgroundTint="#15803D"
+                android:text="موافقة"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btnReady"
@@ -72,7 +113,10 @@
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
+                android:backgroundTint="#FACC15"
                 android:text="جاهز"
+                android:textColor="#111827"
+                android:textStyle="bold"
                 android:visibility="gone" />
 
             <Button
@@ -81,15 +125,22 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="4dp"
                 android:layout_weight="1"
-                android:text="رفض" />
+                android:backgroundTint="#DC2626"
+                android:text="رفض"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- زر الطباعة الحرارية -->
         <Button
             android:id="@+id/btnPrint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
+            android:backgroundTint="#334155"
             android:text="طباعة إيصال حراري (58mm)"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"
             android:visibility="gone" />
 
     </LinearLayout>
