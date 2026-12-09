@@ -42,7 +42,7 @@ class MainActivity : AppCompatActivity() {
 
     private val baseUrl = "https://freshfriesiq.com"
     private val ordersEndpoint = "/home/api_get_pending_orders.php"
-    private val updateOrderEndpoint = "/api_update_order.php"
+    private val updateOrderEndpoint = "/home/api_update_order.php"
     private val apiKey = "speedlink147"
     private val pollIntervalMs = 5000L
 
