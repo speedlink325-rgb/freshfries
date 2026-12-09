@@ -59,7 +59,6 @@
             android:textColor="#1F2937"
             android:textSize="14sp" />
 
-        <!-- الصف الأول: عرض الطلب + واتساب -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -89,7 +88,6 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- الصف الثاني: موافقة / جاهز / رفض -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -131,9 +129,16 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- زر الطباعة الحرارية -->
         <Button
             android:id="@+id/btnPrint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
+            android:backgroundTint="#334155"
+            android:text="طباعة إيصال حراري (58mm)"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+    </LinearLayout>
+</com.google.android.material.card.MaterialCardView>
