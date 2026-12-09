@@ -31,6 +31,7 @@ import java.net.URLEncoder
 
 data class OrderItem(
     val id: String,
+    val displayNumber: String,
     val customerName: String,
     val phone: String,
     val total: String,
@@ -149,7 +150,7 @@ class MainActivity : AppCompatActivity() {
             }.trim()
 
             val builder = AlertDialog.Builder(this)
-                .setTitle("تفاصيل الطلب #${order.id}")
+                .setTitle("تفاصيل الطلب #${order.displayNumber}")
                 .setMessage(message)
 
             when (order.status.lowercase().trim()) {
@@ -229,7 +230,7 @@ class MainActivity : AppCompatActivity() {
                 </head>
                 <body>
                     <div class="center title">فريش فرايز - Fresh Fries</div>
-                    <div class="center bold">طلب رقم #${order.id}</div>
+                    <div class="center bold">طلب رقم #${order.displayNumber}</div>
                     <div class="hr"></div>
                     <div><span class="bold">الزبون:</span> ${order.customerName}</div>
                     $phoneBlock
@@ -249,7 +250,7 @@ class MainActivity : AppCompatActivity() {
                     if (isFinishing || isDestroyed) return
                     try {
                         val printManager = getSystemService(PRINT_SERVICE) as? PrintManager ?: return
-                        val jobName = "FreshFries_Order_${order.id}"
+                        val jobName = "FreshFries_Order_${order.displayNumber}"
                         val printAdapter = view?.createPrintDocumentAdapter(jobName) ?: return
                         val attributes = PrintAttributes.Builder()
                             .setMediaSize(PrintAttributes.MediaSize.ISO_A7)
@@ -381,6 +382,14 @@ class MainActivity : AppCompatActivity() {
         for (i in 0 until array.length()) {
             val itemObj = array.optJSONObject(i) ?: continue
             val id = itemObj.opt("id")?.toString() ?: "${i + 1}"
+            val rawDisplay = itemObj.opt("display_number")?.toString()
+                ?: itemObj.opt("order_id")?.toString()
+                ?: id
+            val displayNumber = if (rawDisplay.isBlank() || rawDisplay == "0" || rawDisplay.equals("null", ignoreCase = true)) {
+                id
+            } else {
+                rawDisplay
+            }
             val customerName = itemObj.opt("customer_name")?.toString()
                 ?: itemObj.opt("name")?.toString()
                 ?: "زبون"
@@ -394,6 +403,7 @@ class MainActivity : AppCompatActivity() {
             result.add(
                 OrderItem(
                     id = id,
+                    displayNumber = displayNumber,
                     customerName = customerName,
                     phone = phone,
                     total = total,
