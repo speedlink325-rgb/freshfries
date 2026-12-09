@@ -18,17 +18,15 @@ class OrdersAdapter(
 ) : RecyclerView.Adapter<OrdersAdapter.OrderViewHolder>() {
 
     class OrderViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
-        val tvTitle: TextView? = itemView.findViewById(R.id.tvOrderTitle)
-        val tvStatus: TextView? = itemView.findViewById(R.id.tvOrderStatus)
-        val tvPhone: TextView? = itemView.findViewById(R.id.tvOrderPhone)
-        val tvTotal: TextView? = itemView.findViewById(R.id.tvOrderTotal)
-        val tvDetails: TextView? = itemView.findViewById(R.id.tvOrderDetails)
+        val tvOrderHeader: TextView = itemView.findViewById(R.id.tvOrderHeader)
+        val tvOrderStatusBadge: TextView = itemView.findViewById(R.id.tvOrderStatusBadge)
+        val tvOrderDetails: TextView = itemView.findViewById(R.id.tvOrderDetails)
 
-        val btnView: Button? = itemView.findViewById(R.id.btnViewOrder)
-        val btnConfirm: Button? = itemView.findViewById(R.id.btnConfirmOrder)
-        val btnReady: Button? = itemView.findViewById(R.id.btnReadyOrder)
-        val btnCancel: Button? = itemView.findViewById(R.id.btnCancelOrder)
-        val btnPrint: Button? = itemView.findViewById(R.id.btnPrintOrder)
+        val btnViewOrder: Button = itemView.findViewById(R.id.btnViewOrder)
+        val btnConfirm: Button = itemView.findViewById(R.id.btnConfirm)
+        val btnReady: Button = itemView.findViewById(R.id.btnReady)
+        val btnCancel: Button = itemView.findViewById(R.id.btnCancel)
+        val btnPrint: Button = itemView.findViewById(R.id.btnPrint)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): OrderViewHolder {
@@ -41,102 +39,93 @@ class OrdersAdapter(
         val order = orders[position]
         val normalizedStatus = order.status.lowercase().trim()
 
-        holder.tvTitle?.text = "طلب #${order.id} - ${order.customerName}"
+        holder.tvOrderHeader.text = "طلب #${order.id} - ${order.customerName}"
 
-        if (order.phone.isNotBlank()) {
-            holder.tvPhone?.visibility = View.VISIBLE
-            holder.tvPhone?.text = "الهاتف: ${order.phone}"
-        } else {
-            holder.tvPhone?.visibility = View.GONE
-        }
+        val detailsText = buildString {
+            if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
+            if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
+            if (order.details.isNotBlank()) append("التفاصيل:\n${order.details}")
+        }.trim()
+        holder.tvOrderDetails.text = detailsText
 
-        holder.tvTotal?.text = "الإجمالي: ${order.total}"
+        // لون زر عرض الطلب الافتراضي
+        holder.btnViewOrder.setBackgroundColor(Color.parseColor("#3949AB"))
+        holder.btnViewOrder.setTextColor(Color.WHITE)
+        holder.btnViewOrder.setOnClickListener { onViewClick(order) }
 
-        if (order.details.isNotBlank()) {
-            holder.tvDetails?.visibility = View.VISIBLE
-            holder.tvDetails?.text = "التفاصيل:\n${order.details}"
-        } else {
-            holder.tvDetails?.visibility = View.GONE
-        }
-
-        holder.btnView?.setOnClickListener { onViewClick(order) }
-        holder.btnPrint?.setOnClickListener { onPrintClick(order) }
+        holder.btnPrint.setOnClickListener { onPrintClick(order) }
 
         when (normalizedStatus) {
             "accepted", "confirmed", "preparing" -> {
-                holder.tvStatus?.text = "الحالة: جاري التحضير"
-                holder.tvStatus?.setTextColor(Color.parseColor("#EF6C00"))
+                holder.tvOrderStatusBadge.text = "جاري التحضير"
+                holder.tvOrderStatusBadge.setTextColor(Color.parseColor("#EF6C00"))
 
-                // زر الحالة الرئيسي يظهر كـ "جاري التحضير" بلون برتقالي
-                holder.btnConfirm?.visibility = View.VISIBLE
-                holder.btnConfirm?.text = "جاري التحضير"
-                holder.btnConfirm?.setBackgroundColor(Color.parseColor("#EF6C00"))
-                holder.btnConfirm?.setTextColor(Color.WHITE)
-                holder.btnConfirm?.setOnClickListener { onViewClick(order) }
+                // زر الحالة يظهر كـ "جاري التحضير" باللون البرتقالي
+                holder.btnConfirm.visibility = View.VISIBLE
+                holder.btnConfirm.text = "جاري التحضير"
+                holder.btnConfirm.setBackgroundColor(Color.parseColor("#EF6C00"))
+                holder.btnConfirm.setTextColor(Color.WHITE)
+                holder.btnConfirm.setOnClickListener { onViewClick(order) }
 
-                // زر "مكتمل" بلون أخضر لإتمام الطلب
-                holder.btnReady?.visibility = View.VISIBLE
-                holder.btnReady?.text = "مكتمل"
-                holder.btnReady?.setBackgroundColor(Color.parseColor("#2E7D32"))
-                holder.btnReady?.setTextColor(Color.WHITE)
-                holder.btnReady?.setOnClickListener { onReadyClick(order) }
+                // زر "مكتمل" باللون الأخضر لإتمام الطلب
+                holder.btnReady.visibility = View.VISIBLE
+                holder.btnReady.text = "مكتمل"
+                holder.btnReady.setBackgroundColor(Color.parseColor("#2E7D32"))
+                holder.btnReady.setTextColor(Color.WHITE)
+                holder.btnReady.setOnClickListener { onReadyClick(order) }
 
-                // زر الإلغاء بلون أحمر
-                holder.btnCancel?.visibility = View.VISIBLE
-                holder.btnCancel?.text = "رفض"
-                holder.btnCancel?.setBackgroundColor(Color.parseColor("#C62828"))
-                holder.btnCancel?.setTextColor(Color.WHITE)
-                holder.btnCancel?.setOnClickListener { onCancelClick(order) }
+                // زر "رفض" باللون الأحمر
+                holder.btnCancel.visibility = View.VISIBLE
+                holder.btnCancel.text = "رفض"
+                holder.btnCancel.setBackgroundColor(Color.parseColor("#C62828"))
+                holder.btnCancel.setTextColor(Color.WHITE)
+                holder.btnCancel.setOnClickListener { onCancelClick(order) }
 
-                holder.btnPrint?.visibility = View.GONE
+                holder.btnPrint.visibility = View.GONE
             }
 
             "ready", "completed", "done" -> {
-                holder.tvStatus?.text = "الحالة: مكتمل"
-                holder.tvStatus?.setTextColor(Color.parseColor("#2E7D32"))
+                holder.tvOrderStatusBadge.text = "مكتمل"
+                holder.tvOrderStatusBadge.setTextColor(Color.parseColor("#2E7D32"))
 
-                holder.btnConfirm?.visibility = View.GONE
-                holder.btnCancel?.visibility = View.GONE
+                holder.btnConfirm.visibility = View.GONE
+                holder.btnReady.visibility = View.GONE
+                holder.btnCancel.visibility = View.GONE
 
-                holder.btnReady?.visibility = View.VISIBLE
-                holder.btnReady?.text = "مكتمل"
-                holder.btnReady?.setBackgroundColor(Color.parseColor("#2E7D32"))
-                holder.btnReady?.setTextColor(Color.WHITE)
-                holder.btnReady?.setOnClickListener { onPrintClick(order) }
-
-                holder.btnPrint?.visibility = View.VISIBLE
-                holder.btnPrint?.setBackgroundColor(Color.parseColor("#1565C0"))
-                holder.btnPrint?.setTextColor(Color.WHITE)
+                holder.btnPrint.visibility = View.VISIBLE
+                holder.btnPrint.text = "طباعة إيصال حراري (58mm)"
+                holder.btnPrint.setBackgroundColor(Color.parseColor("#1565C0"))
+                holder.btnPrint.setTextColor(Color.WHITE)
             }
 
             "cancelled", "canceled", "rejected", "refused" -> {
-                holder.tvStatus?.text = "الحالة: مرفوض"
-                holder.tvStatus?.setTextColor(Color.parseColor("#C62828"))
+                holder.tvOrderStatusBadge.text = "مرفوض"
+                holder.tvOrderStatusBadge.setTextColor(Color.parseColor("#C62828"))
 
-                holder.btnConfirm?.visibility = View.GONE
-                holder.btnReady?.visibility = View.GONE
-                holder.btnCancel?.visibility = View.GONE
-                holder.btnPrint?.visibility = View.GONE
+                holder.btnConfirm.visibility = View.GONE
+                holder.btnReady.visibility = View.GONE
+                holder.btnCancel.visibility = View.GONE
+                holder.btnPrint.visibility = View.GONE
             }
 
             else -> {
-                holder.tvStatus?.text = "الحالة: معلق (بانتظار الموافقة)"
-                holder.tvStatus?.setTextColor(Color.parseColor("#4A148C"))
+                holder.tvOrderStatusBadge.text = "معلق (بانتظار الموافقة)"
+                holder.tvOrderStatusBadge.setTextColor(Color.parseColor("#4A148C"))
 
-                holder.btnConfirm?.visibility = View.VISIBLE
-                holder.btnConfirm?.text = "موافقة"
-                holder.btnConfirm?.setBackgroundColor(Color.parseColor("#2E7D32"))
-                holder.btnConfirm?.setTextColor(Color.WHITE)
-                holder.btnConfirm?.setOnClickListener { onConfirmClick(order) }
+                holder.btnConfirm.visibility = View.VISIBLE
+                holder.btnConfirm.text = "موافقة"
+                holder.btnConfirm.setBackgroundColor(Color.parseColor("#2E7D32"))
+                holder.btnConfirm.setTextColor(Color.WHITE)
+                holder.btnConfirm.setOnClickListener { onConfirmClick(order) }
 
-                holder.btnCancel?.visibility = View.VISIBLE
-                holder.btnCancel?.text = "رفض"
-                holder.btnCancel?.setBackgroundColor(Color.parseColor("#C62828"))
-                holder.btnCancel?.setTextColor(Color.WHITE)
-                holder.btnCancel?.setOnClickListener { onCancelClick(order) }
+                holder.btnCancel.visibility = View.VISIBLE
+                holder.btnCancel.text = "رفض"
+                holder.btnCancel.setBackgroundColor(Color.parseColor("#C62828"))
+                holder.btnCancel.setTextColor(Color.WHITE)
+                holder.btnCancel.setOnClickListener { onCancelClick(order) }
 
-                holder.btnReady?.visibility = View.GONE
-                holder.btnPrint?.visibility = View.GONE
+                holder.btnReady.visibility = View.GONE
+                holder.btnPrint.visibility = View.GONE
             }
         }
     }
