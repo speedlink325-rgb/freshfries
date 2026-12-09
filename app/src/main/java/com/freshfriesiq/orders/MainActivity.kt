@@ -136,7 +136,7 @@ class MainActivity : AppCompatActivity() {
         try {
             val statusLabel = when (order.status.lowercase().trim()) {
                 "accepted", "confirmed", "preparing" -> "تم الاستلام وجاري التحضير"
-                "ready", "completed", "done" -> "تم تسليم للمندوب"
+                "ready", "completed", "done" -> "مكتمل"
                 "cancelled", "canceled", "rejected", "refused" -> "تم الرفض"
                 else -> "معلق (بانتظار الموافقة)"
             }
