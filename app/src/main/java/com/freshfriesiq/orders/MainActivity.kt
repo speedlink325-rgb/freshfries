@@ -133,9 +133,16 @@ class MainActivity : AppCompatActivity() {
     private fun showOrderDialog(order: OrderItem) {
         if (isFinishing || isDestroyed) return
         try {
+            val statusLabel = when (order.status.lowercase().trim()) {
+                "accepted", "confirmed", "preparing" -> "جاري التحضير"
+                "ready", "completed", "done" -> "مكتمل"
+                "cancelled", "canceled", "rejected", "refused" -> "مرفوض"
+                else -> "معلق (بانتظار الموافقة)"
+            }
+
             val message = buildString {
                 append("الزبون: ${order.customerName}\n")
-                append("الحالة: ${order.status}\n")
+                append("الحالة: $statusLabel\n")
                 if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
                 if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
                 if (order.details.isNotBlank()) append("التفاصيل:\n${order.details}")
@@ -147,11 +154,11 @@ class MainActivity : AppCompatActivity() {
 
             when (order.status.lowercase().trim()) {
                 "accepted", "confirmed", "preparing" -> {
-                    builder.setPositiveButton("جاهز") { _, _ ->
-                        updateOrderStatus(order.id, "ready")
+                    builder.setPositiveButton("طباعة") { _, _ ->
+                        printThermalReceipt(order)
                     }
-                    builder.setNegativeButton("رفض") { _, _ ->
-                        updateOrderStatus(order.id, "cancelled")
+                    builder.setNegativeButton("مكتمل") { _, _ ->
+                        updateOrderStatus(order.id, "ready")
                     }
                 }
                 "ready", "completed", "done" -> {
@@ -222,7 +229,7 @@ class MainActivity : AppCompatActivity() {
                 </head>
                 <body>
                     <div class="center title">فريش فرايز - Fresh Fries</div>
-                    <div class="center bold">طلب رقم #${order.id} - جاهز</div>
+                    <div class="center bold">طلب رقم #${order.id}</div>
                     <div class="hr"></div>
                     <div><span class="bold">الزبون:</span> ${order.customerName}</div>
                     $phoneBlock
@@ -393,7 +400,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startContinuousAlarm() {
-        if (isFinishing && isDestroyed) return
+        if (isFinishing || isDestroyed) return
         boostAlarmVolume()
         if (isAlarmPlaying) {
             btnStopAlarm?.visibility = View.VISIBLE
@@ -506,7 +513,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (t: Throwable) {
                 mainHandler.post {
-                    if (!isFinishing || isDestroyed) {
+                    if (!isFinishing && !isDestroyed) {
                         Toast.makeText(
                             this@MainActivity,
                             "خطأ اتصال: ${t.message ?: "غير معروف"}",
