@@ -191,7 +191,7 @@ class OrdersAdapter(
     }
 
     private fun formatElapsedSinceArrival(order: OrderItem, nowMillis: Long): String {
-        val createdMillis = parseOrderTimestamp(order.orderDateTime)
+        val createdMillis = parseOrderTimestamp(order.orderDateTime, nowMillis)
             ?: return if (order.orderDateTime.isNotBlank()) order.orderDateTime else "منذ قليل"
 
         val diffSeconds = max(0L, (nowMillis - createdMillis) / 1000L)
@@ -199,10 +199,11 @@ class OrdersAdapter(
     }
 
     private fun formatPreparationDuration(order: OrderItem): String {
-        val startMillis = parseOrderTimestamp(order.acceptedAt)
-            ?: parseOrderTimestamp(order.orderDateTime)
+        val nowMillis = System.currentTimeMillis()
+        val startMillis = parseOrderTimestamp(order.acceptedAt, nowMillis)
+            ?: parseOrderTimestamp(order.orderDateTime, nowMillis)
 
-        val endMillis = parseOrderTimestamp(order.completedAt)
+        val endMillis = parseOrderTimestamp(order.completedAt, nowMillis)
 
         if (startMillis != null && endMillis != null && endMillis >= startMillis) {
             val seconds = max(0L, (endMillis - startMillis) / 1000L)
@@ -213,48 +214,70 @@ class OrdersAdapter(
     }
 
     private fun formatDurationArabic(totalSeconds: Long): String {
-        val hours = totalSeconds / 3600L
+        val days = totalSeconds / 86400L
+        val hours = (totalSeconds % 86400L) / 3600L
         val minutes = (totalSeconds % 3600L) / 60L
         val seconds = totalSeconds % 60L
 
         return when {
+            days > 0L -> String.format(Locale.US, "%d ي و %02d س و %02d د", days, hours, minutes)
             hours > 0L -> String.format(Locale.US, "%d س و %02d د و %02d ث", hours, minutes, seconds)
             minutes > 0L -> String.format(Locale.US, "%d د و %02d ث", minutes, seconds)
             else -> "${seconds} ث"
         }
     }
 
-    private fun parseOrderTimestamp(raw: String): Long? {
-        val value = raw.trim()
-        if (value.isEmpty()) return null
+    private fun parseOrderTimestamp(raw: String, referenceNowMillis: Long = System.currentTimeMillis()): Long? {
+        val cleaned = raw
+            .replace("ص", "AM", ignoreCase = true)
+            .replace("م", "PM", ignoreCase = true)
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleaned.isEmpty()) return null
 
-        value.toLongOrNull()?.let { numeric ->
+        cleaned.toLongOrNull()?.let { numeric ->
             return if (numeric < 10_000_000_000L) numeric * 1000L else numeric
         }
 
         val patterns = listOf(
+            "a HH:mm - yyyy/MM/dd",
+            "a HH:mm:ss - yyyy/MM/dd",
+            "a h:mm - yyyy/MM/dd",
+            "a h:mm:ss - yyyy/MM/dd",
             "yyyy-MM-dd HH:mm:ss",
             "dd-MM-yyyy HH:mm:ss",
             "HH:mm:ss dd-MM-yyyy",
             "yyyy/MM/dd HH:mm:ss",
             "dd/MM/yyyy HH:mm:ss",
-            "yyyy-MM-dd'T'HH:mm:ss"
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "dd-MM-yyyy hh:mm:ss a",
+            "yyyy-MM-dd hh:mm:ss a",
+            "hh:mm:ss a dd-MM-yyyy"
         )
 
+        val candidates = mutableListOf<Long>()
         for (pattern in patterns) {
-            for (tzId in listOf("Asia/Baghdad", TimeZone.getDefault().id)) {
+            for (tzId in listOf("Asia/Baghdad", "UTC", TimeZone.getDefault().id)) {
                 try {
                     val sdf = SimpleDateFormat(pattern, Locale.US).apply {
                         timeZone = TimeZone.getTimeZone(tzId)
                     }
-                    val parsed: Date? = sdf.parse(value)
+                    val parsed: Date? = sdf.parse(cleaned)
                     if (parsed != null) {
-                        return parsed.time
+                        candidates.add(parsed.time)
                     }
                 } catch (_: Exception) {
                 }
             }
         }
-        return null
+
+        if (candidates.isEmpty()) return null
+
+        val validPast = candidates.filter { it <= referenceNowMillis + 60_000L }
+        return if (validPast.isNotEmpty()) {
+            validPast.minByOrNull { kotlin.math.abs(referenceNowMillis - it) }
+        } else {
+            candidates.minByOrNull { kotlin.math.abs(referenceNowMillis - it) }
+        }
     }
 }
