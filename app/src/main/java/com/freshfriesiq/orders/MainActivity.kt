@@ -323,14 +323,16 @@ class MainActivity : AppCompatActivity() {
                             stopContinuousAlarm()
                         }
 
-                        val activeLocalOrders = ordersList.filter { local ->
+                        val serverIds = parsedOrders.map { it.id }.toSet()
+                        val keptLocalActiveOrders = ordersList.filter { local ->
                             val st = local.status.lowercase().trim()
-                            (st == "accepted" || st == "ready") && parsedOrders.none { it.id == local.id }
+                            (st == "accepted" || st == "confirmed" || st == "preparing" || st == "ready" || st == "completed" || st == "done") &&
+                                local.id !in serverIds
                         }
 
                         val mergedList = mutableListOf<OrderItem>()
                         mergedList.addAll(parsedOrders)
-                        for (local in activeLocalOrders) {
+                        for (local in keptLocalActiveOrders) {
                             if (mergedList.none { it.id == local.id }) {
                                 mergedList.add(local)
                             }
