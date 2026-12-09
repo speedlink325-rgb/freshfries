@@ -224,7 +224,8 @@ class MainActivity : AppCompatActivity() {
                     <div class="center title">فريش فرايز - Fresh Fries</div>
                     <div class="center bold">طلب رقم #${order.id} - جاهز</div>
                     <div class="hr"></div>
-                    <div><span class="bold">الزبون:</span> ${order.customerName}</div>$phoneBlock
+                    <div><span class="bold">الزبون:</span> ${order.customerName}</div>
+                    $phoneBlock
                     <div class="hr"></div>
                     <div>$safeDetails</div>
                     <div class="hr"></div>
@@ -492,4 +493,33 @@ class MainActivity : AppCompatActivity() {
                             "ready" -> "تم تحديد الطلب كجاهز ويمكن طباعته"
                             else -> "تم إلغاء الطلب"
                         }
-                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                        fetchPendingOrders()
+                    } else {
+                        val shortReply = bodyText.trim().take(120)
+                        Toast.makeText(
+                            this@MainActivity,
+                            "فشل التحديث ($code): ${if (shortReply.isNotEmpty()) shortReply else "رد فارغ"}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            } catch (t: Throwable) {
+                mainHandler.post {
+                    if (!isFinishing || isDestroyed) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "خطأ اتصال: ${t.message ?: "غير معروف"}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            } finally {
+                try {
+                    conn?.disconnect()
+                } catch (_: Throwable) {
+                }
+            }
+        }.start()
+    }
+}
