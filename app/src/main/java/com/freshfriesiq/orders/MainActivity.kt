@@ -64,3 +64,89 @@ class MainActivity : AppCompatActivity() {
             if (isFinishing || isDestroyed) return
             try {
                 fetchPendingOrders()
+            } catch (t: Throwable) {
+                tvStatus?.text = "خطأ في المؤقت: ${t.message}"
+            } finally {
+                if (!isFinishing && !isDestroyed) {
+                    mainHandler.postDelayed(this, pollIntervalMs)
+                }
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        try {
+            setContentView(R.layout.activity_main)
+
+            tvStatus = findViewById(R.id.tvStatus)
+            btnStopAlarm = findViewById(R.id.btnStopAlarm)
+            rvOrders = findViewById(R.id.rvOrders)
+
+            val ordersAdapter = OrdersAdapter(
+                orders = ordersList,
+                onViewClick = { order -> showOrderDialog(order) },
+                onConfirmClick = { order -> updateOrderStatus(order.id, "accepted") },
+                onReadyClick = { order -> updateOrderStatus(order.id, "ready") },
+                onCancelClick = { order -> updateOrderStatus(order.id, "cancelled") },
+                onPrintClick = { order -> printThermalReceipt(order) }
+            )
+            adapter = ordersAdapter
+
+            rvOrders?.layoutManager = LinearLayoutManager(this)
+            rvOrders?.adapter = ordersAdapter
+
+            btnStopAlarm?.visibility = View.GONE
+            btnStopAlarm?.setOnClickListener {
+                stopContinuousAlarm()
+            }
+
+            tvStatus?.text = "جاري الاتصال بالسيرفر..."
+        } catch (t: Throwable) {
+            Toast.makeText(this, "خطأ في تشغيل التطبيق: ${t.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        try {
+            mainHandler.removeCallbacks(pollRunnable)
+            mainHandler.postDelayed(pollRunnable, 800L)
+        } catch (t: Throwable) {
+            tvStatus?.text = "خطأ عند استئناف التطبيق: ${t.message}"
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        mainHandler.removeCallbacks(pollRunnable)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        stopContinuousAlarm()
+        mainHandler.removeCallbacksAndMessages(null)
+    }
+
+    private fun showOrderDialog(order: OrderItem) {
+        if (isFinishing || isDestroyed) return
+        try {
+            val message = buildString {
+                append("الزبون: ${order.customerName}\n")
+                append("الحالة: ${order.status}\n")
+                if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
+                if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
+                if (order.details.isNotBlank()) append("التفاصيل:\n${order.details}")
+            }.trim()
+
+            val builder = AlertDialog.Builder(this)
+                .setTitle("تفاصيل الطلب #${order.id}")
+                .setMessage(message)
+
+            when (order.status.lowercase().trim()) {
+                "accepted", "confirmed", "preparing" -> {
+                    builder.setPositiveButton("جاهز") { _, _ ->
+                        updateOrderStatus(order.id, "ready")
+                    }
+                    builder.setNegativeButton("رفض") { _, _ ->
+                        updateOrderStatus(
