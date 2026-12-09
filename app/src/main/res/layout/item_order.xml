@@ -89,7 +89,7 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- الصف الثاني: موافقة / رفض أو جاهز / طباعة -->
+        <!-- الصف الثاني: موافقة / جاهز / رفض -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -137,11 +137,3 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:backgroundTint="#334155"
-            android:text="طباعة إيصال حراري (58mm)"
-            android:textColor="#FFFFFF"
-            android:textStyle="bold"
-            android:visibility="gone" />
-
-    </LinearLayout>
-</com.google.android.material.card.MaterialCardView>
