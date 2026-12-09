@@ -1,6 +1,8 @@
 package com.freshfriesiq.orders
 
+import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Bundle
@@ -39,8 +41,8 @@ data class OrderItem(
 class MainActivity : AppCompatActivity() {
 
     private val baseUrl = "https://freshfriesiq.com"
-    private val ordersEndpoint = "/api_get_pending_orders.php"
-    private val updateOrderEndpoint = "/api_update_order.php"
+    private val ordersEndpoint = "/home/api_get_pending_orders.php"
+    private val updateOrderEndpoint = "/home/api_update_order.php"
     private val apiKey = "speedlink147"
     private val pollIntervalMs = 5000L
 
@@ -381,8 +383,18 @@ class MainActivity : AppCompatActivity() {
         return result
     }
 
+    private fun boostAlarmVolume() {
+        try {
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVol, 0)
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun startContinuousAlarm() {
         if (isFinishing || isDestroyed) return
+        boostAlarmVolume()
         if (isAlarmPlaying) {
             btnStopAlarm?.visibility = View.VISIBLE
             return
@@ -405,6 +417,7 @@ class MainActivity : AppCompatActivity() {
                         .build()
                 )
                 setDataSource(this@MainActivity, alarmUri)
+                setVolume(1.0f, 1.0f)
                 isLooping = true
                 setOnErrorListener { _, _, _ ->
                     stopContinuousAlarm()
@@ -504,7 +517,7 @@ class MainActivity : AppCompatActivity() {
             } finally {
                 try {
                     conn?.disconnect()
-                } catch (_: Throwable) {
+                } catch (_: Throwable)
                 }
             }
         }.start()
