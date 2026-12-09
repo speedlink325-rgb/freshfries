@@ -11,6 +11,7 @@ import androidx.recyclerview.widget.RecyclerView
 class OrdersAdapter(
     private val orders: List<OrderItem>,
     private val onViewClick: (OrderItem) -> Unit,
+    private val onWhatsAppClick: (OrderItem) -> Unit,
     private val onConfirmClick: (OrderItem) -> Unit,
     private val onReadyClick: (OrderItem) -> Unit,
     private val onCancelClick: (OrderItem) -> Unit,
@@ -21,8 +22,8 @@ class OrdersAdapter(
         val tvOrderHeader: TextView = itemView.findViewById(R.id.tvOrderHeader)
         val tvOrderStatusBadge: TextView = itemView.findViewById(R.id.tvOrderStatusBadge)
         val tvOrderDetails: TextView = itemView.findViewById(R.id.tvOrderDetails)
-
         val btnViewOrder: Button = itemView.findViewById(R.id.btnViewOrder)
+        val btnWhatsApp: Button = itemView.findViewById(R.id.btnWhatsApp)
         val btnConfirm: Button = itemView.findViewById(R.id.btnConfirm)
         val btnReady: Button = itemView.findViewById(R.id.btnReady)
         val btnCancel: Button = itemView.findViewById(R.id.btnCancel)
@@ -41,89 +42,86 @@ class OrdersAdapter(
 
         holder.tvOrderHeader.text = "طلب #${order.displayNumber} - ${order.customerName}"
 
+        val statusInfo = when (normalizedStatus) {
+            "accepted", "confirmed", "preparing" -> Triple(
+                "تم الاستلام وجاري التحضير",
+                Color.parseColor("#1E3A8A"),
+                Color.parseColor("#DBEAFE")
+            )
+            "ready", "handed_to_driver" -> Triple(
+                "تم تسليم للمندوب",
+                Color.parseColor("#0369A1"),
+                Color.parseColor("#E0F2FE")
+            )
+            "completed", "done" -> Triple(
+                "مكتمل",
+                Color.parseColor("#166534"),
+                Color.parseColor("#DCFCE7")
+            )
+            "cancelled", "canceled", "rejected", "refused" -> Triple(
+                "تم الرفض",
+                Color.parseColor("#991B1B"),
+                Color.parseColor("#FEE2E2")
+            )
+            else -> Triple(
+                "بانتظار الموافقة",
+                Color.parseColor("#9A3412"),
+                Color.parseColor("#FFEDD5")
+            )
+        }
+
+        holder.tvOrderStatusBadge.text = statusInfo.first
+        holder.tvOrderStatusBadge.setTextColor(statusInfo.second)
+        holder.tvOrderStatusBadge.setBackgroundColor(statusInfo.third)
+        holder.tvOrderStatusBadge.setPadding(16, 6, 16, 6)
+
         val detailsText = buildString {
             if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
             if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
-            if (order.details.isNotBlank()) append("التفاصيل:\n${order.details}")
+            if (order.details.isNotBlank()) append(order.details)
         }.trim()
         holder.tvOrderDetails.text = detailsText
 
-        holder.btnViewOrder.setBackgroundColor(Color.parseColor("#3949AB"))
-        holder.btnViewOrder.setTextColor(Color.WHITE)
         holder.btnViewOrder.setOnClickListener { onViewClick(order) }
 
-        holder.btnPrint.text = "طباعة إيصال حراري (58mm)"
-        holder.btnPrint.setBackgroundColor(Color.parseColor("#1565C0"))
-        holder.btnPrint.setTextColor(Color.WHITE)
-        holder.btnPrint.setOnClickListener { onPrintClick(order) }
+        if (order.phone.isNotBlank()) {
+            holder.btnWhatsApp.visibility = View.VISIBLE
+            holder.btnWhatsApp.setOnClickListener { onWhatsAppClick(order) }
+        } else {
+            holder.btnWhatsApp.visibility = View.GONE
+        }
 
         when (normalizedStatus) {
             "accepted", "confirmed", "preparing" -> {
-                holder.tvOrderStatusBadge.text = "جاري التحضير"
-                holder.tvOrderStatusBadge.setTextColor(Color.parseColor("#EF6C00"))
-
-                holder.btnConfirm.visibility = View.VISIBLE
-                holder.btnConfirm.text = "جاري التحضير"
-                holder.btnConfirm.setBackgroundColor(Color.parseColor("#EF6C00"))
-                holder.btnConfirm.setTextColor(Color.WHITE)
-                holder.btnConfirm.setOnClickListener { onViewClick(order) }
-
+                holder.btnConfirm.visibility = View.GONE
+                holder.btnCancel.visibility = View.GONE
                 holder.btnReady.visibility = View.VISIBLE
-                holder.btnReady.text = "مكتمل"
-                holder.btnReady.setBackgroundColor(Color.parseColor("#2E7D32"))
-                holder.btnReady.setTextColor(Color.WHITE)
-                holder.btnReady.setOnClickListener { onReadyClick(order) }
-
-                holder.btnCancel.visibility = View.VISIBLE
-                holder.btnCancel.text = "رفض"
-                holder.btnCancel.setBackgroundColor(Color.parseColor("#C62828"))
-                holder.btnCancel.setTextColor(Color.WHITE)
-                holder.btnCancel.setOnClickListener { onCancelClick(order) }
-
                 holder.btnPrint.visibility = View.VISIBLE
             }
-
-            "ready", "completed", "done" -> {
-                holder.tvOrderStatusBadge.text = "مكتمل"
-                holder.tvOrderStatusBadge.setTextColor(Color.parseColor("#2E7D32"))
-
+            "ready", "handed_to_driver", "completed", "done" -> {
                 holder.btnConfirm.visibility = View.GONE
-                holder.btnReady.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
-
+                holder.btnReady.visibility = View.GONE
                 holder.btnPrint.visibility = View.VISIBLE
             }
-
             "cancelled", "canceled", "rejected", "refused" -> {
-                holder.tvOrderStatusBadge.text = "مرفوض"
-                holder.tvOrderStatusBadge.setTextColor(Color.parseColor("#C62828"))
-
                 holder.btnConfirm.visibility = View.GONE
-                holder.btnReady.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
+                holder.btnReady.visibility = View.GONE
                 holder.btnPrint.visibility = View.GONE
             }
-
             else -> {
-                holder.tvOrderStatusBadge.text = "معلق (بانتظار الموافقة)"
-                holder.tvOrderStatusBadge.setTextColor(Color.parseColor("#4A148C"))
-
                 holder.btnConfirm.visibility = View.VISIBLE
-                holder.btnConfirm.text = "موافقة"
-                holder.btnConfirm.setBackgroundColor(Color.parseColor("#2E7D32"))
-                holder.btnConfirm.setTextColor(Color.WHITE)
-                holder.btnConfirm.setOnClickListener { onConfirmClick(order) }
-
                 holder.btnCancel.visibility = View.VISIBLE
-                holder.btnCancel.text = "رفض"
-                holder.btnCancel.setBackgroundColor(Color.parseColor("#C62828"))
-                holder.btnCancel.setTextColor(Color.WHITE)
-                holder.btnCancel.setOnClickListener { onCancelClick(order) }
-
                 holder.btnReady.visibility = View.GONE
                 holder.btnPrint.visibility = View.GONE
             }
         }
+
+        holder.btnConfirm.setOnClickListener { onConfirmClick(order) }
+        holder.btnReady.setOnClickListener { onReadyClick(order) }
+        holder.btnCancel.setOnClickListener { onCancelClick(order) }
+        holder.btnPrint.setOnClickListener { onPrintClick(order) }
     }
 
     override fun getItemCount(): Int = orders.size
