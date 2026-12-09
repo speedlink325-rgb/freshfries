@@ -393,7 +393,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startContinuousAlarm() {
-        if (isFinishing || isDestroyed) return
+        if (isFinishing && isDestroyed) return
         boostAlarmVolume()
         if (isAlarmPlaying) {
             btnStopAlarm?.visibility = View.VISIBLE
