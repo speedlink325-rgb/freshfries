@@ -39,7 +39,7 @@ class OrdersAdapter(
         val order = orders[position]
         val normalizedStatus = order.status.lowercase().trim()
 
-        holder.tvOrderHeader.text = "طلب #${order.id} - ${order.customerName}"
+        holder.tvOrderHeader.text = "طلب #${order.displayNumber} - ${order.customerName}"
 
         val detailsText = buildString {
             if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
@@ -80,7 +80,6 @@ class OrdersAdapter(
                 holder.btnCancel.setTextColor(Color.WHITE)
                 holder.btnCancel.setOnClickListener { onCancelClick(order) }
 
-                // يظهر زر الطباعة مباشرة عند الموافقة (جاري التحضير)
                 holder.btnPrint.visibility = View.VISIBLE
             }
 
