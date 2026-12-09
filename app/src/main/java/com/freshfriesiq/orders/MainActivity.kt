@@ -30,6 +30,10 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 enum class OrderFilterTab {
     ACTIVE,
@@ -44,7 +48,9 @@ data class OrderItem(
     val total: String,
     val details: String,
     val status: String = "pending",
-    val orderDateTime: String = ""
+    val orderDateTime: String = "",
+    val acceptedAt: String = "",
+    val completedAt: String = ""
 )
 
 class MainActivity : AppCompatActivity() {
@@ -189,6 +195,12 @@ class MainActivity : AppCompatActivity() {
         displayedOrders.clear()
         displayedOrders.addAll(filtered)
         adapter?.notifyDataSetChanged()
+    }
+
+    private fun currentBaghdadTimestamp(): String {
+        return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Baghdad")
+        }.format(Date())
     }
 
     private fun normalizeIraqPhone(rawPhone: String): String {
@@ -435,7 +447,28 @@ class MainActivity : AppCompatActivity() {
                             stopContinuousAlarm()
                         }
 
-                        val serverIds = parsedOrders.map { it.id }.toSet()
+                        val existingById = allOrders.associateBy { it.id }
+                        val enrichedServerOrders = parsedOrders.map { serverOrder ->
+                            val prev = existingById[serverOrder.id]
+                            val resolvedAcceptedAt = when {
+                                serverOrder.acceptedAt.isNotBlank() -> serverOrder.acceptedAt
+                                !prev?.acceptedAt.isNullOrBlank() -> prev!!.acceptedAt
+                                serverOrder.status.lowercase().trim() in setOf("accepted", "confirmed", "preparing", "ready", "handed_to_driver", "completed", "done") -> currentBaghdadTimestamp()
+                                else -> ""
+                            }
+                            val resolvedCompletedAt = when {
+                                serverOrder.completedAt.isNotBlank() -> serverOrder.completedAt
+                                !prev?.completedAt.isNullOrBlank() -> prev!!.completedAt
+                                isCompletedOrder(serverOrder.status) -> currentBaghdadTimestamp()
+                                else -> ""
+                            }
+                            serverOrder.copy(
+                                acceptedAt = resolvedAcceptedAt,
+                                completedAt = resolvedCompletedAt
+                            )
+                        }
+
+                        val serverIds = enrichedServerOrders.map { it.id }.toSet()
                         val keptLocalActiveOrders = allOrders.filter { local ->
                             val st = local.status.lowercase().trim()
                             (st == "accepted" || st == "confirmed" || st == "preparing" || st == "ready" || st == "handed_to_driver" || st == "completed" || st == "done") &&
@@ -443,7 +476,7 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         val mergedList = mutableListOf<OrderItem>()
-                        mergedList.addAll(parsedOrders)
+                        mergedList.addAll(enrichedServerOrders)
                         for (local in keptLocalActiveOrders) {
                             if (mergedList.none { it.id == local.id }) {
                                 mergedList.add(local)
@@ -547,6 +580,22 @@ class MainActivity : AppCompatActivity() {
                 .firstOrNull()
                 .orEmpty()
 
+            val acceptedAt = listOf("accepted_at", "preparing_at", "started_at")
+                .mapNotNull { key ->
+                    val v = itemObj.opt(key)?.toString()?.trim()
+                    if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true)) v else null
+                }
+                .firstOrNull()
+                .orEmpty()
+
+            val completedAt = listOf("completed_at", "delivered_at", "ready_at", "updated_at")
+                .mapNotNull { key ->
+                    val v = itemObj.opt(key)?.toString()?.trim()
+                    if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true)) v else null
+                }
+                .firstOrNull()
+                .orEmpty()
+
             val (extractedDt, cleanedDetails) = extractDateTimeFromDetails(rawDetails)
             val finalDateTime = if (jsonDateTime.isNotBlank()) jsonDateTime else extractedDt
             val finalDetails = if (jsonDateTime.isNotBlank()) rawDetails else cleanedDetails
@@ -560,7 +609,9 @@ class MainActivity : AppCompatActivity() {
                     total = total,
                     details = finalDetails,
                     status = status,
-                    orderDateTime = finalDateTime
+                    orderDateTime = finalDateTime,
+                    acceptedAt = acceptedAt,
+                    completedAt = completedAt
                 )
             )
         }
@@ -691,12 +742,28 @@ class MainActivity : AppCompatActivity() {
                             Toast.LENGTH_SHORT
                         ).show()
 
+                        val nowStr = currentBaghdadTimestamp()
                         val idx = allOrders.indexOfFirst { it.id == orderId }
                         if (idx != -1) {
+                            val currentItem = allOrders[idx]
                             if (newStatus.equals("cancelled", ignoreCase = true)) {
                                 allOrders.removeAt(idx)
                             } else {
-                                allOrders[idx] = allOrders[idx].copy(status = newStatus)
+                                val nextAcceptedAt = if (newStatus in setOf("accepted", "confirmed", "preparing") && currentItem.acceptedAt.isBlank()) {
+                                    nowStr
+                                } else {
+                                    currentItem.acceptedAt
+                                }
+                                val nextCompletedAt = if (isCompletedOrder(newStatus) && currentItem.completedAt.isBlank()) {
+                                    nowStr
+                                } else {
+                                    currentItem.completedAt
+                                }
+                                allOrders[idx] = currentItem.copy(
+                                    status = newStatus,
+                                    acceptedAt = nextAcceptedAt,
+                                    completedAt = nextCompletedAt
+                                )
                             }
                             updateTabUiState()
                             refreshDisplayedOrders()
