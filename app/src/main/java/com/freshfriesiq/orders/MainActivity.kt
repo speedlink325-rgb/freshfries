@@ -368,15 +368,18 @@ class MainActivity : AppCompatActivity() {
             lower.startsWith("التاريخ") ||
             lower.startsWith("الوقت والتاريخ") ||
             lower.startsWith("الأصناف") ||
-            lower.startsWith("الاصناف")
+            lower.startsWith("الاصناف") ||
+            lower.startsWith("ملاحظات") ||
+            lower.startsWith("ملاحظة")
         ) {
             return true
         }
 
         if (
             normalized.contains("تم الاستلام وجاري التحضير") ||
-            normalized.contains("ملاحظات: تم الاستلام") ||
-            normalized.contains("ملاحظات : تم الاستلام")
+            normalized.contains("تم تسليم للمندوب") ||
+            normalized.contains("تم الرفض") ||
+            normalized.contains("مكتمل")
         ) {
             return true
         }
@@ -394,7 +397,7 @@ class MainActivity : AppCompatActivity() {
             "خصم", "الخصم", "كوبون", "الكوبون", "حساب الطلبات",
             "مجموع الأصناف", "مجموع الاصناف", "المجموع الفرعي", "المجموع النهائي", "الإجمالي"
         )
-        val customerKeywords = listOf("عنوان", "العنوان", "منطقة", "المنطقة", "شارع", "الشارع", "ملاحظات", "الملاحظات")
+        val customerKeywords = listOf("عنوان", "العنوان", "منطقة", "المنطقة", "شارع", "الشارع")
 
         for (rawLine in rawDetails.lines()) {
             val line = rawLine.trim()
@@ -442,6 +445,11 @@ class MainActivity : AppCompatActivity() {
     private fun printThermalReceipt(order: OrderItem) {
         try {
             val sections = splitDetailsIntoSections(order.details)
+            val orderTimeHtml = if (order.orderDateTime.isNotBlank()) {
+                "<div class=\"order-time\">${escapeHtml(order.orderDateTime)}</div>"
+            } else {
+                ""
+            }
 
             val customerRowsHtml = buildString {
                 append("<div class=\"line\"><span class=\"bold\">الزبون:</span> ${escapeHtml(order.customerName)}</div>")
@@ -498,6 +506,11 @@ class MainActivity : AppCompatActivity() {
                         .brand {
                             font-size: 16.5px;
                             font-weight: 900;
+                        }
+                        .order-time {
+                            font-size: 12.5px;
+                            font-weight: 800;
+                            margin-top: 3px;
                         }
                         .order-num {
                             font-size: 14.5px;
@@ -565,6 +578,7 @@ class MainActivity : AppCompatActivity() {
                 <body>
                     <div class="header">
                         <div class="brand">فريش فرايز - Fresh Fries</div>
+                        $orderTimeHtml
                         <div class="order-num">طلب رقم #${escapeHtml(order.displayNumber)}</div>
                     </div>
 
