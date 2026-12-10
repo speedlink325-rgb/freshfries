@@ -50,7 +50,10 @@ data class OrderItem(
     val status: String = "pending",
     val orderDateTime: String = "",
     val acceptedAt: String = "",
-    val completedAt: String = ""
+    val completedAt: String = "",
+    val latitude: String = "",
+    val longitude: String = "",
+    val locationUrl: String = ""
 )
 
 class MainActivity : AppCompatActivity() {
@@ -153,6 +156,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         stopContinuousAlarm()
+        adapter?.stopTicker()
         mainHandler.removeCallbacksAndMessages(null)
     }
 
@@ -214,6 +218,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun resolveLocationUrl(order: OrderItem): String {
+        if (order.locationUrl.isNotBlank() && order.locationUrl.startsWith("http", ignoreCase = true)) {
+            return order.locationUrl.trim()
+        }
+        if (order.latitude.isNotBlank() && order.longitude.isNotBlank()) {
+            return "https://www.google.com/maps?q=${order.latitude.trim()},${order.longitude.trim()}"
+        }
+        val urlMatch = Regex("""https?://(?:www\.)?(?:google\.com/maps|maps\.app\.goo\.gl|goo\.gl/maps)\S*""")
+            .find(order.details)
+        if (urlMatch != null) {
+            return urlMatch.value.trimEnd('.', ',', ')', ']')
+        }
+        val coordMatch = Regex("""(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})""")
+            .find(order.details)
+        if (coordMatch != null) {
+            val lat = coordMatch.groupValues[1]
+            val lng = coordMatch.groupValues[2]
+            return "https://www.google.com/maps?q=$lat,$lng"
+        }
+        return ""
+    }
+
     private fun openWhatsAppChat(order: OrderItem) {
         try {
             val waPhone = normalizeIraqPhone(order.phone)
@@ -222,11 +248,13 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
+            val locUrl = resolveLocationUrl(order)
             val message = buildString {
                 append("مرحباً ${order.customerName}،\n")
                 append("بخصوص طلبك رقم #${order.displayNumber} من فريش فرايز.\n")
                 if (order.orderDateTime.isNotBlank()) append("الوقت والتاريخ: ${order.orderDateTime}\n")
                 if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
+                if (locUrl.isNotBlank()) append("موقع التوصيل: $locUrl\n")
                 append("نحن بخدمتك.")
             }.trim()
 
@@ -250,13 +278,15 @@ class MainActivity : AppCompatActivity() {
                 else -> "معلق (بانتظار الموافقة)"
             }
 
+            val locUrl = resolveLocationUrl(order)
             val message = buildString {
                 append("الزبون: ${order.customerName}\n")
                 if (order.orderDateTime.isNotBlank()) append("الوقت والتاريخ: ${order.orderDateTime}\n")
                 append("الحالة: $statusLabel\n")
                 if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
+                if (locUrl.isNotBlank()) append("رابط الموقع: $locUrl\n")
                 if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
-                if (order.details.isNotBlank()) append("التفاصيل:\n${order.details}")
+                if (order.details.isNotBlank()) append("\nالتفاصيل:\n${order.details}")
             }.trim()
 
             val builder = AlertDialog.Builder(this)
@@ -291,6 +321,10 @@ class MainActivity : AppCompatActivity() {
                 builder.setNeutralButton("واتساب") { _, _ ->
                     openWhatsAppChat(order)
                 }
+            } else if (locUrl.isNotBlank()) {
+                builder.setNeutralButton("فتح الموقع") { _, _ ->
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(locUrl)))
+                }
             } else {
                 builder.setNeutralButton("إغلاق", null)
             }
@@ -301,24 +335,106 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun printThermalReceipt(order: OrderItem) {
-        try {
-            val safeDetails = order.details
-                .replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;")
-                .replace("\n", "<br>")
+    private fun escapeHtml(text: String): String {
+        return text
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+    }
 
-            val dateTimeBlock = if (order.orderDateTime.isNotBlank()) {
-                "<div><span class=\"bold\">الوقت والتاريخ:</span> ${order.orderDateTime}</div>"
-            } else {
-                ""
+    private data class SplitOrderSections(
+        val itemsHtml: String,
+        val billingLines: List<Pair<String, String>>,
+        val extraCustomerLines: List<String>
+    )
+
+    private fun splitDetailsIntoSections(rawDetails: String): SplitOrderSections {
+        val itemsList = mutableListOf<String>()
+        val billingLines = mutableListOf<Pair<String, String>>()
+        val extraCustomerLines = mutableListOf<String>()
+
+        val billingKeywords = listOf(
+            "توصيل", "التوصيل", "كروة", "الكروة", "أجرة", "اجرة",
+            "خصم", "الخصم", "كوبون", "الكوبون", "حساب الطلبات",
+            "مجموع الأصناف", "مجموع الاصناف", "المجموع الفرعي", "المجموع النهائي", "الإجمالي"
+        )
+        val customerKeywords = listOf("عنوان", "العنوان", "منطقة", "المنطقة", "شارع", "الشارع", "ملاحظات", "الملاحظات")
+
+        for (rawLine in rawDetails.lines()) {
+            val line = rawLine.trim()
+            if (line.isBlank()) continue
+            if (line.startsWith("http://") || line.startsWith("https://")) continue
+
+            val matchedBilling = billingKeywords.any { kw ->
+                line.startsWith(kw) || line.contains("$kw:") \vert{}\vert{} line.contains("$kw :")
+            }
+            if (matchedBilling) {
+                val parts = line.split(Regex("[:：]"), limit = 2)
+                if (parts.size == 2 && parts[0].trim().isNotEmpty() && parts[1].trim().isNotEmpty()) {
+                    billingLines.add(parts[0].trim() to parts[1].trim())
+                } else {
+                    billingLines.add(line to "")
+                }
+                continue
             }
 
-            val phoneBlock = if (order.phone.isNotBlank()) {
-                "<div><span class=\"bold\">الهاتف:</span> ${order.phone}</div>"
-            } else {
-                ""
+            val matchedCustomer = customerKeywords.any { kw ->
+                line.startsWith("$kw:") \vert{}\vert{} line.startsWith("$kw :") || line.startsWith(kw)
+            }
+            if (matchedCustomer) {
+                extraCustomerLines.add(line)
+                continue
+            }
+
+            itemsList.add(line)
+        }
+
+        val itemsHtml = if (itemsList.isNotEmpty()) {
+            itemsList.joinToString("") { itemLine ->
+                "<div class=\"item-row\">${escapeHtml(itemLine)}</div>"
+            }
+        } else {
+            "<div class=\"item-row\">${escapeHtml(rawDetails.trim())}</div>"
+        }
+
+        return SplitOrderSections(
+            itemsHtml = itemsHtml,
+            billingLines = billingLines,
+            extraCustomerLines = extraCustomerLines
+        )
+    }
+
+    private fun printThermalReceipt(order: OrderItem) {
+        try {
+            val sections = splitDetailsIntoSections(order.details)
+            val locUrl = resolveLocationUrl(order)
+
+            val customerRowsHtml = buildString {
+                append("<div class=\"line\"><span class=\"bold\">الزبون:</span> ${escapeHtml(order.customerName)}</div>")
+                if (order.phone.isNotBlank()) {
+                    append("<div class=\"line\"><span class=\"bold\">الهاتف:</span> ${escapeHtml(order.phone)}</div>")
+                }
+                if (order.orderDateTime.isNotBlank()) {
+                    append("<div class=\"line\"><span class=\"bold\">الوقت:</span> ${escapeHtml(order.orderDateTime)}</div>")
+                }
+                for (cLine in sections.extraCustomerLines) {
+                    append("<div class=\"line\">${escapeHtml(cLine)}</div>")
+                }
+                if (locUrl.isNotBlank()) {
+                    append("<div class=\"line\"><span class=\"bold\">الموقع:</span> <span class=\"link-text\">${escapeHtml(locUrl)}</span></div>")
+                }
+            }
+
+            val billingRowsHtml = buildString {
+                for ((label, value) in sections.billingLines) {
+                    if (value.isNotBlank()) {
+                        append("<div class=\"calc-row\"><span>${escapeHtml(label)}</span><span class=\"bold\">${escapeHtml(value)}</span></div>")
+                    } else {
+                        append("<div class=\"calc-row\"><span>${escapeHtml(label)}</span><span></span></div>")
+                    }
+                }
+                append("<div class=\"grand-total\"><span>المجموع النهائي:</span><span>${escapeHtml(order.total)}</span></div>")
             }
 
             val htmlReceipt = """
@@ -327,43 +443,124 @@ class MainActivity : AppCompatActivity() {
                 <head>
                     <meta charset="UTF-8">
                     <style>
-                        @page {
-                            size: 58mm auto;
-                            margin: 1mm;
-                        }
                         * {
                             box-sizing: border-box;
                             word-wrap: break-word;
                             overflow-wrap: break-word;
                         }
+                        @page {
+                            size: 58mm auto;
+                            margin: 1mm;
+                        }
                         body {
                             width: 56mm;
                             margin: 0 auto;
-                            padding: 0 1mm 8mm 1mm;
+                            padding: 1mm 1mm 10mm 1mm;
                             font-family: Tahoma, Arial, sans-serif;
-                            font-size: 11px;
-                            line-height: 1.35;
+                            font-size: 13.5px;
+                            font-weight: 700;
+                            line-height: 1.5;
                             color: #000;
                         }
-                        .center { text-align: center; }
-                        .bold { font-weight: bold; }
-                        .title { font-size: 13px; font-weight: bold; margin-bottom: 2px; }
-                        .hr { border-top: 1px dashed #000; margin: 4px 0; }
-                        .total { font-size: 12px; font-weight: bold; margin-top: 4px; }
+                        .header {
+                            text-align: center;
+                            padding-bottom: 6px;
+                            margin-bottom: 8px;
+                            border-bottom: 2px solid #000;
+                        }
+                        .brand {
+                            font-size: 16.5px;
+                            font-weight: 900;
+                        }
+                        .order-num {
+                            font-size: 14.5px;
+                            font-weight: 900;
+                            margin-top: 2px;
+                        }
+                        .section-box {
+                            border: 1.5px solid #000;
+                            border-radius: 5px;
+                            padding: 6px;
+                            margin-bottom: 8px;
+                        }
+                        .section-title {
+                            font-size: 14px;
+                            font-weight: 900;
+                            padding-bottom: 4px;
+                            margin-bottom: 5px;
+                            border-bottom: 1.5px dashed #000;
+                        }
+                        .line {
+                            margin-bottom: 3px;
+                            font-size: 13px;
+                        }
+                        .line:last-child {
+                            margin-bottom: 0;
+                        }
+                        .bold {
+                            font-weight: 900;
+                        }
+                        .link-text {
+                            font-size: 11.5px;
+                            font-weight: 700;
+                        }
+                        .item-row {
+                            padding: 4px 0;
+                            border-bottom: 1px dashed #444;
+                            font-size: 13.5px;
+                            font-weight: 800;
+                        }
+                        .item-row:last-child {
+                            border-bottom: none;
+                            padding-bottom: 0;
+                        }
+                        .calc-row {
+                            display: flex;
+                            justify-content: space-between;
+                            gap: 6px;
+                            padding: 3px 0;
+                            font-size: 13px;
+                        }
+                        .grand-total {
+                            display: flex;
+                            justify-content: space-between;
+                            gap: 6px;
+                            font-size: 15px;
+                            font-weight: 900;
+                            margin-top: 5px;
+                            padding-top: 5px;
+                            border-top: 2px solid #000;
+                        }
+                        .footer {
+                            text-align: center;
+                            font-size: 13px;
+                            font-weight: 800;
+                            margin-top: 6px;
+                        }
                     </style>
                 </head>
                 <body>
-                    <div class="center title">فريش فرايز - Fresh Fries</div>
-                    <div class="center bold">طلب رقم #${order.displayNumber}</div>
-                    <div class="hr"></div>
-                    <div><span class="bold">الزبون:</span> ${order.customerName}</div>
-                    $dateTimeBlock
-                    $phoneBlock
-                    <div class="hr"></div>
-                    <div>$safeDetails</div>
-                    <div class="hr"></div>
-                    <div class="total">الإجمالي: ${order.total}</div>
-                    <div class="center" style="margin-top:6px;">شكراً لاختياركم فريش فرايز</div>
+                    <div class="header">
+                        <div class="brand">فريش فرايز - Fresh Fries</div>
+                        <div class="order-num">طلب رقم #${escapeHtml(order.displayNumber)}</div>
+                    </div>
+
+                    <div class="section-box">
+                        <div class="section-title">تفاصيل الزبون</div>
+                        $customerRowsHtml
+                    </div>
+
+                    <div class="section-box">
+                        <div class="section-title">تفاصيل الطلب</div>
+                        ${sections.itemsHtml}
+                    </div>
+
+                    <div class="section-box">
+                        <div class="section-title">الحسابات والتوصيل والخصم</div>
+                        $billingRowsHtml
+                    </div>
+
+                    <div class="footer">شكراً لاختياركم فريش فرايز</div>
                 </body>
                 </html>
             """.trimIndent()
@@ -535,6 +732,18 @@ class MainActivity : AppCompatActivity() {
         return foundDateTime to remainingLines.joinToString("\n").trim()
     }
 
+    private fun cleanOptString(obj: JSONObject, keys: List<String>): String {
+        for (k in keys) {
+            if (obj.has(k) && !obj.isNull(k)) {
+                val v = obj.opt(k)?.toString()?.trim().orEmpty()
+                if (v.isNotBlank() && !v.equals("null", ignoreCase = true)) {
+                    return v
+                }
+            }
+        }
+        return ""
+    }
+
     private fun parseOrdersJson(jsonText: String): List<OrderItem> {
         val result = mutableListOf<OrderItem>()
         if (jsonText.isBlank()) return result
@@ -572,29 +781,12 @@ class MainActivity : AppCompatActivity() {
                 ?: ""
             val status = itemObj.opt("status")?.toString() ?: "pending"
 
-            val jsonDateTime = listOf("created_at", "order_time", "datetime", "time", "date")
-                .mapNotNull { key ->
-                    val v = itemObj.opt(key)?.toString()?.trim()
-                    if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true)) v else null
-                }
-                .firstOrNull()
-                .orEmpty()
-
-            val acceptedAt = listOf("accepted_at", "preparing_at", "started_at")
-                .mapNotNull { key ->
-                    val v = itemObj.opt(key)?.toString()?.trim()
-                    if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true)) v else null
-                }
-                .firstOrNull()
-                .orEmpty()
-
-            val completedAt = listOf("completed_at", "delivered_at", "ready_at", "updated_at")
-                .mapNotNull { key ->
-                    val v = itemObj.opt(key)?.toString()?.trim()
-                    if (!v.isNullOrBlank() && !v.equals("null", ignoreCase = true)) v else null
-                }
-                .firstOrNull()
-                .orEmpty()
+            val jsonDateTime = cleanOptString(itemObj, listOf("created_at", "order_time", "datetime", "time", "date"))
+            val acceptedAt = cleanOptString(itemObj, listOf("accepted_at", "preparing_at", "started_at"))
+            val completedAt = cleanOptString(itemObj, listOf("completed_at", "delivered_at", "ready_at", "updated_at"))
+            val latitude = cleanOptString(itemObj, listOf("latitude", "lat"))
+            val longitude = cleanOptString(itemObj, listOf("longitude", "lng", "lon"))
+            val locationUrl = cleanOptString(itemObj, listOf("location_url", "maps_url", "google_maps_url", "map_url"))
 
             val (extractedDt, cleanedDetails) = extractDateTimeFromDetails(rawDetails)
             val finalDateTime = if (jsonDateTime.isNotBlank()) jsonDateTime else extractedDt
@@ -611,7 +803,10 @@ class MainActivity : AppCompatActivity() {
                     status = status,
                     orderDateTime = finalDateTime,
                     acceptedAt = acceptedAt,
-                    completedAt = completedAt
+                    completedAt = completedAt,
+                    latitude = latitude,
+                    longitude = longitude,
+                    locationUrl = locationUrl
                 )
             )
         }
@@ -768,17 +963,11 @@ class MainActivity : AppCompatActivity() {
                             updateTabUiState()
                             refreshDisplayedOrders()
                         }
-
-                        knownPendingIds = knownPendingIds - orderId
-                        if (knownPendingIds.isEmpty()) {
-                            stopContinuousAlarm()
-                        }
                     } else {
-                        val shortReply = bodyText.trim().take(120)
                         Toast.makeText(
                             this@MainActivity,
-                            "فشل التحديث ($code): ${if (shortReply.isNotEmpty()) shortReply else "رد فارغ"}",
-                            Toast.LENGTH_LONG
+                            "تعذر تحديث حالة الطلب",
+                            Toast.LENGTH_SHORT
                         ).show()
                     }
                 }
@@ -787,8 +976,8 @@ class MainActivity : AppCompatActivity() {
                     if (!isFinishing && !isDestroyed) {
                         Toast.makeText(
                             this@MainActivity,
-                            "خطأ اتصال: ${t.message ?: "غير معروف"}",
-                            Toast.LENGTH_LONG
+                            "خطأ أثناء التحديث: ${t.message}",
+                            Toast.LENGTH_SHORT
                         ).show()
                     }
                 }
