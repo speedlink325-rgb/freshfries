@@ -117,12 +117,94 @@ class OrdersAdapter(
         }
     }
 
+    private fun shouldHideLine(line: String): Boolean {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) return true
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            return true
+        }
+
+        val lower = trimmed.lowercase(Locale.ROOT)
+        val hiddenPrefixes = listOf(
+            "ملاحظات",
+            "ملاحظة",
+            "الموقع",
+            "موقع التوصيل",
+            "رابط الموقع",
+            "الإحداثيات",
+            "الاحداثيات",
+            "الحالة",
+            "الوقت والتاريخ",
+            "الوقت",
+            "التاريخ",
+            "الأصناف",
+            "الاصناف"
+        )
+        if (hiddenPrefixes.any { prefix ->
+                lower.startsWith("$prefix:") || lower.startsWith("$prefix :") || lower == prefix
+            }
+        ) {
+            return true
+        }
+
+        if (
+            trimmed.contains("تم تسليم للمندوب") ||
+            trimmed.contains("تم الاستلام وجاري التحضير") ||
+            trimmed.contains("تم الرفض")
+        ) {
+            return true
+        }
+
+        return false
+    }
+
+    private fun buildFormattedDetails(order: OrderItem): String {
+        var orderTimeOnce = order.orderDateTime.trim()
+        val cleanedLines = mutableListOf<String>()
+
+        for (rawLine in order.details.lines()) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+
+            val lower = line.lowercase(Locale.ROOT)
+            if (
+                orderTimeOnce.isBlank() &&
+                (lower.startsWith("الوقت والتاريخ:") || lower.startsWith("الوقت:") || lower.startsWith("التاريخ:"))
+            ) {
+                orderTimeOnce = line
+                    .substringAfter(":", "")
+                    .substringAfter("：", "")
+                    .trim()
+                continue
+            }
+
+            if (shouldHideLine(line)) continue
+            cleanedLines.add(line)
+        }
+
+        return buildString {
+            if (orderTimeOnce.isNotBlank()) {
+                append("وقت الطلب: $orderTimeOnce\n")
+            }
+            if (order.phone.isNotBlank()) {
+                append("الهاتف: ${order.phone}\n")
+            }
+            if (order.total.isNotBlank()) {
+                append("الإجمالي: ${order.total}\n")
+            }
+            for (line in cleanedLines) {
+                append("$line\n")
+            }
+        }.trim()
+    }
+
     override fun onBindViewHolder(holder: OrderViewHolder, position: Int) {
         val order = orders[position]
         holder.currentOrder = order
         val normalizedStatus = order.status.lowercase().trim()
         val mapsUrl = resolveMapsUrl(order)
 
+        holder.tvOrderHeader.textSize = 18f
         holder.tvOrderHeader.text = "طلب #${order.displayNumber} - ${order.customerName}"
 
         val statusInfo = when (normalizedStatus) {
@@ -153,11 +235,13 @@ class OrdersAdapter(
             )
         }
 
+        holder.tvOrderStatusBadge.textSize = 14.5f
         holder.tvOrderStatusBadge.text = statusInfo.first
         holder.tvOrderStatusBadge.setTextColor(statusInfo.second)
         holder.tvOrderStatusBadge.setBackgroundColor(statusInfo.third)
         holder.tvOrderStatusBadge.setPadding(16, 6, 16, 6)
 
+        holder.tvOrderTiming.textSize = 14.5f
         if (isCompleted(normalizedStatus)) {
             holder.tvOrderTiming.text = formatPreparationDuration(order)
             holder.tvOrderTiming.setTextColor(Color.parseColor("#166534"))
@@ -169,13 +253,9 @@ class OrdersAdapter(
             holder.tvOrderTiming.setTextColor(Color.parseColor("#7F3E98"))
         }
 
-        val detailsText = buildString {
-            if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
-            if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
-            if (mapsUrl.isNotBlank()) append("الموقع: $mapsUrl\n")
-            if (order.details.isNotBlank()) append(order.details)
-        }.trim()
-        holder.tvOrderDetails.text = detailsText
+        holder.tvOrderDetails.textSize = 16f
+        holder.tvOrderDetails.setLineSpacing(6f, 1.15f)
+        holder.tvOrderDetails.text = buildFormattedDetails(order)
 
         holder.btnViewOrder.setOnClickListener {
             onViewClick(order)
