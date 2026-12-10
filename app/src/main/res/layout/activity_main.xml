@@ -6,34 +6,36 @@
     android:layoutDirection="rtl"
     android:orientation="vertical">
 
-    <LinearLayout
+    <!-- الشريط العلوي: الشعار في الوسط مكان FreshFries Orders -->
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="#3B0764"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:padding="16dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp">
 
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="FreshFries Orders"
-            android:textColor="#FFD500"
-            android:textSize="21sp"
-            android:textStyle="bold" />
+        <ImageView
+            android:id="@+id/ivTopCenterLogo"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="center"
+            android:contentDescription="شعار فريش فرايز"
+            android:scaleType="fitCenter"
+            android:src="@drawable/logo" />
 
         <Button
             android:id="@+id/btnStopAlarm"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_gravity="end|center_vertical"
             android:backgroundTint="#FFD500"
             android:text="إيقاف الرنين"
             android:textColor="#2E0249"
             android:textStyle="bold"
             android:visibility="gone" />
-    </LinearLayout>
+    </FrameLayout>
 
+    <!-- تبويبات الطلبات -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -65,6 +67,7 @@
             android:textStyle="bold" />
     </LinearLayout>
 
+    <!-- شريط الحالة -->
     <TextView
         android:id="@+id/tvStatus"
         android:layout_width="match_parent"
@@ -77,10 +80,27 @@
         android:textSize="14sp"
         android:textStyle="bold" />
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/rvOrders"
+    <!-- منطقة الوسط: شعار خلفي خفيف في المنتصف مع قائمة الطلبات -->
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:padding="8dp" />
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <ImageView
+            android:id="@+id/ivCenterLogo"
+            android:layout_width="190dp"
+            android:layout_height="190dp"
+            android:layout_gravity="center"
+            android:alpha="0.22"
+            android:contentDescription="شعار فريش فرايز"
+            android:scaleType="fitCenter"
+            android:src="@drawable/logo" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvOrders"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:padding="8dp" />
+    </FrameLayout>
 
 </LinearLayout>
