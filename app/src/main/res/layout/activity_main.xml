@@ -6,7 +6,7 @@
     android:layoutDirection="rtl"
     android:orientation="vertical">
 
-    <!-- الشريط العلوي: الشعار في الوسط مكان FreshFries Orders -->
+    <!-- الشريط العلوي: الشعار مكبّر في الوسط -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -16,8 +16,8 @@
 
         <ImageView
             android:id="@+id/ivTopCenterLogo"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
+            android:layout_width="110dp"
+            android:layout_height="68dp"
             android:layout_gravity="center"
             android:contentDescription="شعار فريش فرايز"
             android:scaleType="fitCenter"
