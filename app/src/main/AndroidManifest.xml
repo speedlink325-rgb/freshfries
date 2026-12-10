@@ -20,7 +20,9 @@
 
     <application
         android:allowBackup="true"
-        android:label="FreshFries Orders"
+        android:icon="@drawable/logo"
+        android:label="فريش فرايز"
+        android:roundIcon="@drawable/logo"
         android:supportsRtl="true"
         android:theme="@style/Theme.MaterialComponents.Light.NoActionBar"
         android:usesCleartextTraffic="true">
