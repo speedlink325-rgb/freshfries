@@ -6,13 +6,13 @@
     android:layoutDirection="rtl"
     android:orientation="vertical">
 
-    <!-- الشريط العلوي: لون مطابق لخلفية الشعار وشعار عريض يملأ الشريط -->
+    <!-- الشريط العلوي: لون بنفسجي مطابق لخلفية الشعار ليبدو لوناً واحداً -->
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="84dp"
-        android:background="#C8B5DC"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="6dp">
+        android:layout_height="96dp"
+        android:background="#7E22CE"
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="4dp">
 
         <ImageView
             android:id="@+id/ivTopCenterLogo"
