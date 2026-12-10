@@ -349,6 +349,41 @@ class MainActivity : AppCompatActivity() {
         val extraCustomerLines: List<String>
     )
 
+    private fun shouldRemoveFromReceipt(line: String): Boolean {
+        val normalized = line.trim()
+        if (normalized.isEmpty()) return true
+        if (normalized.startsWith("http://") || normalized.startsWith("https://")) return true
+
+        val lower = normalized.lowercase(Locale.ROOT)
+        if (
+            lower.startsWith("كود التتبع") ||
+            lower.startsWith("tracking_code") ||
+            lower.startsWith("tracking code") ||
+            lower.startsWith("الموقع") ||
+            lower.startsWith("موقع التوصيل") ||
+            lower.startsWith("رابط الموقع") ||
+            lower.startsWith("الإحداثيات") ||
+            lower.startsWith("الاحداثيات") ||
+            lower.startsWith("الوقت") ||
+            lower.startsWith("التاريخ") ||
+            lower.startsWith("الوقت والتاريخ") ||
+            lower.startsWith("الأصناف") ||
+            lower.startsWith("الاصناف")
+        ) {
+            return true
+        }
+
+        if (
+            normalized.contains("تم الاستلام وجاري التحضير") ||
+            normalized.contains("ملاحظات: تم الاستلام") ||
+            normalized.contains("ملاحظات : تم الاستلام")
+        ) {
+            return true
+        }
+
+        return false
+    }
+
     private fun splitDetailsIntoSections(rawDetails: String): SplitOrderSections {
         val itemsList = mutableListOf<String>()
         val billingLines = mutableListOf<Pair<String, String>>()
@@ -363,8 +398,7 @@ class MainActivity : AppCompatActivity() {
 
         for (rawLine in rawDetails.lines()) {
             val line = rawLine.trim()
-            if (line.isBlank()) continue
-            if (line.startsWith("http://") || line.startsWith("https://")) continue
+            if (shouldRemoveFromReceipt(line)) continue
 
             val matchedBilling = billingKeywords.any { kw ->
                 line.startsWith(kw) || line.contains("$kw:") || line.contains("$kw :")
@@ -395,7 +429,7 @@ class MainActivity : AppCompatActivity() {
                 "<div class=\"item-row\">${escapeHtml(itemLine)}</div>"
             }
         } else {
-            "<div class=\"item-row\">${escapeHtml(rawDetails.trim())}</div>"
+            "<div class=\"item-row\"></div>"
         }
 
         return SplitOrderSections(
@@ -408,21 +442,14 @@ class MainActivity : AppCompatActivity() {
     private fun printThermalReceipt(order: OrderItem) {
         try {
             val sections = splitDetailsIntoSections(order.details)
-            val locUrl = resolveLocationUrl(order)
 
             val customerRowsHtml = buildString {
                 append("<div class=\"line\"><span class=\"bold\">الزبون:</span> ${escapeHtml(order.customerName)}</div>")
                 if (order.phone.isNotBlank()) {
                     append("<div class=\"line\"><span class=\"bold\">الهاتف:</span> ${escapeHtml(order.phone)}</div>")
                 }
-                if (order.orderDateTime.isNotBlank()) {
-                    append("<div class=\"line\"><span class=\"bold\">الوقت:</span> ${escapeHtml(order.orderDateTime)}</div>")
-                }
                 for (cLine in sections.extraCustomerLines) {
                     append("<div class=\"line\">${escapeHtml(cLine)}</div>")
-                }
-                if (locUrl.isNotBlank()) {
-                    append("<div class=\"line\"><span class=\"bold\">الموقع:</span> <span class=\"link-text\">${escapeHtml(locUrl)}</span></div>")
                 }
             }
 
@@ -499,10 +526,6 @@ class MainActivity : AppCompatActivity() {
                         }
                         .bold {
                             font-weight: 900;
-                        }
-                        .link-text {
-                            font-size: 11.5px;
-                            font-weight: 700;
                         }
                         .item-row {
                             padding: 4px 0;
