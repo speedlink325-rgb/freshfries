@@ -367,7 +367,7 @@ class MainActivity : AppCompatActivity() {
             if (line.startsWith("http://") || line.startsWith("https://")) continue
 
             val matchedBilling = billingKeywords.any { kw ->
-                line.startsWith(kw) || line.contains("$kw:") \vert{}\vert{} line.contains("$kw :")
+                line.startsWith(kw) || line.contains("$kw:") || line.contains("$kw :")
             }
             if (matchedBilling) {
                 val parts = line.split(Regex("[:：]"), limit = 2)
@@ -380,7 +380,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             val matchedCustomer = customerKeywords.any { kw ->
-                line.startsWith("$kw:") \vert{}\vert{} line.startsWith("$kw :") || line.startsWith(kw)
+                line.startsWith("$kw:") || line.startsWith("$kw :") || line.startsWith(kw)
             }
             if (matchedCustomer) {
                 extraCustomerLines.add(line)
