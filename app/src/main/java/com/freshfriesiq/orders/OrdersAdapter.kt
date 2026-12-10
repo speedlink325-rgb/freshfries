@@ -1,6 +1,9 @@
 package com.freshfriesiq.orders
 
+import android.content.Context
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.LayoutInflater
@@ -8,11 +11,13 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
+import android.widget.Toast
 import androidx.recyclerview.widget.RecyclerView
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.abs
 import kotlin.math.max
 
 class OrdersAdapter(
@@ -45,6 +50,11 @@ class OrdersAdapter(
         mainHandler.post(tickerRunnable)
     }
 
+    fun stopTicker() {
+        mainHandler.removeCallbacks(tickerRunnable)
+        mainHandler.removeCallbacksAndMessages(null)
+    }
+
     class OrderViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         val tvOrderHeader: TextView = itemView.findViewById(R.id.tvOrderHeader)
         val tvOrderStatusBadge: TextView = itemView.findViewById(R.id.tvOrderStatusBadge)
@@ -52,6 +62,7 @@ class OrdersAdapter(
         val tvOrderDetails: TextView = itemView.findViewById(R.id.tvOrderDetails)
         val btnViewOrder: Button = itemView.findViewById(R.id.btnViewOrder)
         val btnWhatsApp: Button = itemView.findViewById(R.id.btnWhatsApp)
+        val btnMap: Button = itemView.findViewById(R.id.btnMap)
         val btnConfirm: Button = itemView.findViewById(R.id.btnConfirm)
         val btnReady: Button = itemView.findViewById(R.id.btnReady)
         val btnCancel: Button = itemView.findViewById(R.id.btnCancel)
@@ -75,10 +86,42 @@ class OrdersAdapter(
         activeHolders.remove(holder)
     }
 
+    private fun resolveMapsUrl(order: OrderItem): String {
+        if (order.locationUrl.isNotBlank() && order.locationUrl.startsWith("http", ignoreCase = true)) {
+            return order.locationUrl.trim()
+        }
+        if (order.latitude.isNotBlank() && order.longitude.isNotBlank()) {
+            return "https://www.google.com/maps?q=${order.latitude.trim()},${order.longitude.trim()}"
+        }
+        val urlMatch = Regex("""https?://(?:www\.)?(?:google\.com/maps|maps\.app\.goo\.gl|goo\.gl/maps)\S*""")
+            .find(order.details)
+        if (urlMatch != null) {
+            return urlMatch.value.trimEnd('.', ',', ')', ']')
+        }
+        val coordMatch = Regex("""(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})""")
+            .find(order.details)
+        if (coordMatch != null) {
+            val lat = coordMatch.groupValues[1]
+            val lng = coordMatch.groupValues[2]
+            return "https://www.google.com/maps?q=$lat,$lng"
+        }
+        return ""
+    }
+
+    private fun openLocationLink(context: Context, mapsUrl: String) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(mapsUrl))
+            context.startActivity(intent)
+        } catch (t: Throwable) {
+            Toast.makeText(context, "تعذر فتح رابط الموقع: ${t.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onBindViewHolder(holder: OrderViewHolder, position: Int) {
         val order = orders[position]
         holder.currentOrder = order
         val normalizedStatus = order.status.lowercase().trim()
+        val mapsUrl = resolveMapsUrl(order)
 
         holder.tvOrderHeader.text = "طلب #${order.displayNumber} - ${order.customerName}"
 
@@ -129,17 +172,35 @@ class OrdersAdapter(
         val detailsText = buildString {
             if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
             if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
+            if (mapsUrl.isNotBlank()) append("الموقع: $mapsUrl\n")
             if (order.details.isNotBlank()) append(order.details)
         }.trim()
         holder.tvOrderDetails.text = detailsText
 
-        holder.btnViewOrder.setOnClickListener { onViewClick(order) }
+        holder.btnViewOrder.setOnClickListener {
+            onViewClick(order)
+        }
+        if (mapsUrl.isNotBlank()) {
+            holder.btnViewOrder.setOnLongClickListener {
+                openLocationLink(holder.itemView.context, mapsUrl)
+                true
+            }
+        } else {
+            holder.btnViewOrder.setOnLongClickListener(null)
+        }
 
         if (order.phone.isNotBlank()) {
             holder.btnWhatsApp.visibility = View.VISIBLE
             holder.btnWhatsApp.setOnClickListener { onWhatsAppClick(order) }
         } else {
             holder.btnWhatsApp.visibility = View.GONE
+        }
+
+        if (mapsUrl.isNotBlank()) {
+            holder.btnMap.visibility = View.VISIBLE
+            holder.btnMap.setOnClickListener { openLocationLink(holder.itemView.context, mapsUrl) }
+        } else {
+            holder.btnMap.visibility = View.GONE
         }
 
         when (normalizedStatus) {
@@ -275,9 +336,9 @@ class OrdersAdapter(
 
         val validPast = candidates.filter { it <= referenceNowMillis + 60_000L }
         return if (validPast.isNotEmpty()) {
-            validPast.minByOrNull { kotlin.math.abs(referenceNowMillis - it) }
+            validPast.minByOrNull { abs(referenceNowMillis - it) }
         } else {
-            candidates.minByOrNull { kotlin.math.abs(referenceNowMillis - it) }
+            candidates.minByOrNull { abs(referenceNowMillis - it) }
         }
     }
 }
