@@ -2,6 +2,9 @@ package com.freshfriesiq.orders
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -16,6 +19,8 @@ import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -267,31 +272,186 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun shouldHideFromOrderDialog(line: String): Boolean {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) return true
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            return true
+        }
+
+        val lower = trimmed.lowercase(Locale.ROOT)
+        val hiddenPrefixes = listOf(
+            "الحالة",
+            "رابط الموقع",
+            "الموقع",
+            "موقع التوصيل",
+            "الإحداثيات",
+            "الاحداثيات",
+            "ملاحظات",
+            "ملاحظة",
+            "الوقت والتاريخ",
+            "الوقت",
+            "التاريخ",
+            "الأصناف",
+            "الاصناف"
+        )
+        if (hiddenPrefixes.any { prefix ->
+                lower.startsWith("$prefix:") || lower.startsWith("$prefix :") || lower == prefix
+            }
+        ) {
+            return true
+        }
+
+        if (
+            trimmed.contains("تم تسليم للمندوب") ||
+            trimmed.contains("تم الاستلام وجاري التحضير") ||
+            trimmed.contains("تم الرفض")
+        ) {
+            return true
+        }
+
+        return false
+    }
+
+    private fun createReceiptBox(
+        context: Context,
+        title: String,
+        lines: List<String>,
+        highlightLastLine: Boolean = false
+    ): LinearLayout {
+        val boxBg = GradientDrawable().apply {
+            setColor(Color.WHITE)
+            cornerRadius = 10f
+            setStroke(3, Color.BLACK)
+        }
+
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = boxBg
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(24, 18, 24, 18)
+            val params = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = 18
+            }
+            layoutParams = params
+
+            addView(TextView(context).apply {
+                text = title
+                textSize = 16.5f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.BLACK)
+                setPadding(0, 0, 0, 10)
+            })
+
+            addView(View(context).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    2
+                ).apply {
+                    bottomMargin = 10
+                }
+                setBackgroundColor(Color.BLACK)
+            })
+
+            lines.forEachIndexed { idx, rowText ->
+                val isLast = highlightLastLine && idx == lines.lastIndex
+                addView(TextView(context).apply {
+                    text = rowText
+                    textSize = if (isLast) 17f else 15.5f
+                    setTypeface(
+                        typeface,
+                        if (isLast) Typeface.BOLD else Typeface.NORMAL
+                    )
+                    setTextColor(Color.BLACK)
+                    setLineSpacing(6f, 1.15f)
+                    if (idx < lines.lastIndex) {
+                        setPadding(0, 0, 0, 6)
+                    }
+                })
+            }
+        }
+    }
+
     private fun showOrderDialog(order: OrderItem) {
         if (isFinishing || isDestroyed) return
         try {
-            val statusLabel = when (order.status.lowercase().trim()) {
-                "accepted", "confirmed", "preparing" -> "تم الاستلام وجاري التحضير"
-                "ready", "handed_to_driver" -> "تم تسليم للمندوب"
-                "completed", "done" -> "مكتمل"
-                "cancelled", "canceled", "rejected", "refused" -> "تم الرفض"
-                else -> "معلق (بانتظار الموافقة)"
+            val sections = splitDetailsIntoSections(order.details)
+            var orderTimeOnce = order.orderDateTime.trim()
+            val cleanedItemLines = mutableListOf<String>()
+
+            for (rawLine in order.details.lines()) {
+                val line = rawLine.trim()
+                if (line.isEmpty()) continue
+                val lower = line.lowercase(Locale.ROOT)
+                if (
+                    orderTimeOnce.isBlank() &&
+                    (lower.startsWith("الوقت والتاريخ:") || lower.startsWith("الوقت:") || lower.startsWith("التاريخ:"))
+                ) {
+                    orderTimeOnce = line.substringAfter(":", "").substringAfter("：", "").trim()
+                    continue
+                }
+                if (shouldHideFromOrderDialog(line)) continue
+                if (line !in sections.extraCustomerLines && sections.billingLines.none { line.startsWith(it.first) }) {
+                    cleanedItemLines.add(line)
+                }
+            }
+
+            val customerLines = mutableListOf<String>().apply {
+                add("الزبون: ${order.customerName}")
+                if (orderTimeOnce.isNotBlank()) add("وقت الطلب: $orderTimeOnce")
+                if (order.phone.isNotBlank()) add("الهاتف: ${order.phone}")
+                for (cLine in sections.extraCustomerLines) {
+                    if (!shouldHideFromOrderDialog(cLine)) add(cLine)
+                }
+            }
+
+            val itemLines = if (cleanedItemLines.isNotEmpty()) {
+                cleanedItemLines
+            } else {
+                listOf("لا توجد أصناف إضافية")
+            }
+
+            val billingLines = mutableListOf<String>().apply {
+                for ((label, value) in sections.billingLines) {
+                    if (shouldHideFromOrderDialog(label) || shouldHideFromOrderDialog(value)) continue
+                    if (value.isNotBlank()) {
+                        add("$label: $value")
+                    } else {
+                        add(label)
+                    }
+                }
+                if (order.total.isNotBlank()) {
+                    add("المجموع النهائي: ${order.total}")
+                }
+            }
+
+            val container = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+                setPadding(20, 20, 20, 10)
+                addView(createReceiptBox(this@MainActivity, "تفاصيل الزبون", customerLines))
+                addView(createReceiptBox(this@MainActivity, "تفاصيل الطلب", itemLines))
+                addView(
+                    createReceiptBox(
+                        this@MainActivity,
+                        "الحسابات والتوصيل والخصم",
+                        billingLines,
+                        highlightLastLine = true
+                    )
+                )
+            }
+
+            val scrollView = ScrollView(this).apply {
+                addView(container)
             }
 
             val locUrl = resolveLocationUrl(order)
-            val message = buildString {
-                append("الزبون: ${order.customerName}\n")
-                if (order.orderDateTime.isNotBlank()) append("الوقت والتاريخ: ${order.orderDateTime}\n")
-                append("الحالة: $statusLabel\n")
-                if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
-                if (locUrl.isNotBlank()) append("رابط الموقع: $locUrl\n")
-                if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
-                if (order.details.isNotBlank()) append("\nالتفاصيل:\n${order.details}")
-            }.trim()
-
             val builder = AlertDialog.Builder(this)
-                .setTitle("تفاصيل الطلب #${order.displayNumber}")
-                .setMessage(message)
+                .setTitle("طلب رقم #${order.displayNumber}")
+                .setView(scrollView)
 
             when (order.status.lowercase().trim()) {
                 "accepted", "confirmed", "preparing" -> {
