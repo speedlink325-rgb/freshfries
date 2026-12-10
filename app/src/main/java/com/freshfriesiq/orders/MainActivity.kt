@@ -484,13 +484,13 @@ class MainActivity : AppCompatActivity() {
                             overflow-wrap: break-word;
                         }
                         @page {
-                            size: 58mm auto;
-                            margin: 1mm;
+                            margin: 0;
                         }
-                        body {
-                            width: 56mm;
-                            margin: 0 auto;
-                            padding: 1mm 1mm 10mm 1mm;
+                        html, body {
+                            width: 100%;
+                            max-width: 100%;
+                            margin: 0;
+                            padding: 2px 2px 10mm 2px;
                             font-family: Tahoma, Arial, sans-serif;
                             font-size: 13.5px;
                             font-weight: 700;
@@ -498,6 +498,7 @@ class MainActivity : AppCompatActivity() {
                             color: #000;
                         }
                         .header {
+                            width: 100%;
                             text-align: center;
                             padding-bottom: 6px;
                             margin-bottom: 8px;
@@ -518,6 +519,7 @@ class MainActivity : AppCompatActivity() {
                             margin-top: 2px;
                         }
                         .section-box {
+                            width: 100%;
                             border: 1.5px solid #000;
                             border-radius: 5px;
                             padding: 6px;
@@ -568,6 +570,7 @@ class MainActivity : AppCompatActivity() {
                             border-top: 2px solid #000;
                         }
                         .footer {
+                            width: 100%;
                             text-align: center;
                             font-size: 13px;
                             font-weight: 800;
