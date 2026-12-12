@@ -58,7 +58,14 @@ data class OrderItem(
     val completedAt: String = "",
     val latitude: String = "",
     val longitude: String = "",
-    val locationUrl: String = ""
+    val locationUrl: String = "",
+    val dispatchStatus: String = "",
+    val driverName: String = "",
+    val driverPhone: String = "",
+    val vehicleType: String = "",
+    val driverLat: String = "",
+    val driverLng: String = "",
+    val isInsulated: Int = 1
 )
 
 class MainActivity : AppCompatActivity() {
@@ -428,6 +435,28 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            val dispatchLabel = when {
+                order.driverName.isNotBlank() || order.dispatchStatus.lowercase().trim() in setOf("accepted", "picked_up", "delivered") -> {
+                    val dName = if (order.driverName.isNotBlank()) order.driverName else "سائق"
+                    "تم تعيين سائق: $dName"
+                }
+                order.dispatchStatus.equals("searching", ignoreCase = true) ||
+                    order.status.lowercase().trim() in setOf("accepted", "confirmed", "preparing") -> {
+                    if (order.isInsulated == 1) "جاري البحث عن سائق (توصيل معزول)" else "جاري البحث عن سائق"
+                }
+                else -> ""
+            }
+
+            val driverLines = mutableListOf<String>().apply {
+                if (dispatchLabel.isNotBlank()) add("الحالة: $dispatchLabel")
+                if (order.driverName.isNotBlank()) add("اسم السائق: ${order.driverName}")
+                if (order.driverPhone.isNotBlank()) add("هاتف السائق: ${order.driverPhone}")
+                if (order.vehicleType.isNotBlank()) add("المركبة: ${order.vehicleType}")
+                if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
+                    add("موقع السائق: ${order.driverLat}, ${order.driverLng}")
+                }
+            }
+
             val container = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutDirection = View.LAYOUT_DIRECTION_RTL
@@ -442,13 +471,22 @@ class MainActivity : AppCompatActivity() {
                         highlightLastLine = true
                     )
                 )
+                if (driverLines.isNotEmpty()) {
+                    addView(createReceiptBox(this@MainActivity, "السائق والتتبع", driverLines))
+                }
             }
 
             val scrollView = ScrollView(this).apply {
                 addView(container)
             }
 
+            val driverTrackUrl = if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
+                "https://www.google.com/maps/search/?api=1&query=${order.driverLat.trim()},${order.driverLng.trim()}"
+            } else {
+                ""
+            }
             val locUrl = resolveLocationUrl(order)
+
             val builder = AlertDialog.Builder(this)
                 .setTitle("طلب رقم #${order.displayNumber}")
                 .setView(scrollView)
@@ -477,7 +515,11 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            if (order.phone.isNotBlank()) {
+            if (driverTrackUrl.isNotBlank()) {
+                builder.setNeutralButton("تتبع السائق") { _, _ ->
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(driverTrackUrl)))
+                }
+            } else if (order.phone.isNotBlank()) {
                 builder.setNeutralButton("واتساب") { _, _ ->
                     openWhatsAppChat(order)
                 }
@@ -987,6 +1029,13 @@ class MainActivity : AppCompatActivity() {
             val latitude = cleanOptString(itemObj, listOf("latitude", "lat"))
             val longitude = cleanOptString(itemObj, listOf("longitude", "lng", "lon"))
             val locationUrl = cleanOptString(itemObj, listOf("location_url", "maps_url", "google_maps_url", "map_url"))
+            val dispatchStatus = cleanOptString(itemObj, listOf("dispatch_status"))
+            val driverName = cleanOptString(itemObj, listOf("driver_name"))
+            val driverPhone = cleanOptString(itemObj, listOf("driver_phone"))
+            val vehicleType = cleanOptString(itemObj, listOf("vehicle_type"))
+            val driverLat = cleanOptString(itemObj, listOf("driver_lat"))
+            val driverLng = cleanOptString(itemObj, listOf("driver_lng"))
+            val isInsulated = itemObj.optInt("is_insulated", 1)
 
             val (extractedDt, cleanedDetails) = extractDateTimeFromDetails(rawDetails)
             val finalDateTime = if (jsonDateTime.isNotBlank()) jsonDateTime else extractedDt
@@ -1006,7 +1055,14 @@ class MainActivity : AppCompatActivity() {
                     completedAt = completedAt,
                     latitude = latitude,
                     longitude = longitude,
-                    locationUrl = locationUrl
+                    locationUrl = locationUrl,
+                    dispatchStatus = dispatchStatus,
+                    driverName = driverName,
+                    driverPhone = driverPhone,
+                    vehicleType = vehicleType,
+                    driverLat = driverLat,
+                    driverLng = driverLng,
+                    isInsulated = isInsulated
                 )
             )
         }
@@ -1154,10 +1210,16 @@ class MainActivity : AppCompatActivity() {
                                 } else {
                                     currentItem.completedAt
                                 }
+                                val nextDispatchStatus = if (newStatus in setOf("accepted", "confirmed", "preparing") && currentItem.dispatchStatus.isBlank()) {
+                                    "searching"
+                                } else {
+                                    currentItem.dispatchStatus
+                                }
                                 allOrders[idx] = currentItem.copy(
                                     status = newStatus,
                                     acceptedAt = nextAcceptedAt,
-                                    completedAt = nextCompletedAt
+                                    completedAt = nextCompletedAt,
+                                    dispatchStatus = nextDispatchStatus
                                 )
                             }
                             updateTabUiState()
