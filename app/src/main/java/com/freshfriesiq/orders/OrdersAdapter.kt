@@ -59,6 +59,7 @@ class OrdersAdapter(
         val tvOrderHeader: TextView = itemView.findViewById(R.id.tvOrderHeader)
         val tvOrderStatusBadge: TextView = itemView.findViewById(R.id.tvOrderStatusBadge)
         val tvOrderTiming: TextView = itemView.findViewById(R.id.tvOrderTiming)
+        val tvDriverDispatchStatus: TextView = itemView.findViewById(R.id.tvDriverDispatchStatus)
         val tvOrderDetails: TextView = itemView.findViewById(R.id.tvOrderDetails)
         val btnViewOrder: Button = itemView.findViewById(R.id.btnViewOrder)
         val btnWhatsApp: Button = itemView.findViewById(R.id.btnWhatsApp)
@@ -66,6 +67,7 @@ class OrdersAdapter(
         val btnConfirm: Button = itemView.findViewById(R.id.btnConfirm)
         val btnReady: Button = itemView.findViewById(R.id.btnReady)
         val btnCancel: Button = itemView.findViewById(R.id.btnCancel)
+        val btnTrackDriver: Button = itemView.findViewById(R.id.btnTrackDriver)
         val btnPrint: Button = itemView.findViewById(R.id.btnPrint)
         var currentOrder: OrderItem? = null
     }
@@ -104,6 +106,13 @@ class OrdersAdapter(
             val lat = coordMatch.groupValues[1]
             val lng = coordMatch.groupValues[2]
             return "https://www.google.com/maps?q=$lat,$lng"
+        }
+        return ""
+    }
+
+    private fun resolveDriverTrackUrl(order: OrderItem): String {
+        if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
+            return "https://www.google.com/maps/search/?api=1&query=${order.driverLat.trim()},${order.driverLng.trim()}"
         }
         return ""
     }
@@ -171,6 +180,7 @@ class OrdersAdapter(
         holder.currentOrder = order
         val normalizedStatus = order.status.lowercase().trim()
         val mapsUrl = resolveMapsUrl(order)
+        val driverTrackUrl = resolveDriverTrackUrl(order)
 
         holder.tvOrderHeader.textSize = 18.5f
         holder.tvOrderHeader.text = "طلب #${order.displayNumber} - ${order.customerName}"
@@ -208,6 +218,26 @@ class OrdersAdapter(
         holder.tvOrderStatusBadge.setTextColor(statusInfo.second)
         holder.tvOrderStatusBadge.setBackgroundColor(statusInfo.third)
         holder.tvOrderStatusBadge.setPadding(16, 6, 16, 6)
+
+        val dispatchStatusText = when {
+            order.driverName.isNotBlank() || order.dispatchStatus.lowercase().trim() in setOf("accepted", "picked_up", "delivered") -> {
+                val dName = if (order.driverName.isNotBlank()) order.driverName else "سائق"
+                "تم تعيين سائق: $dName"
+            }
+            order.dispatchStatus.equals("searching", ignoreCase = true) ||
+                normalizedStatus in setOf("accepted", "confirmed", "preparing") -> {
+                if (order.isInsulated == 1) "جاري البحث عن سائق (توصيل معزول)" else "جاري البحث عن سائق"
+            }
+            else -> ""
+        }
+
+        if (dispatchStatusText.isNotBlank()) {
+            holder.tvDriverDispatchStatus.visibility = View.VISIBLE
+            holder.tvDriverDispatchStatus.text = dispatchStatusText
+        } else {
+            holder.tvDriverDispatchStatus.visibility = View.GONE
+            holder.tvDriverDispatchStatus.text = ""
+        }
 
         holder.tvOrderTiming.textSize = 14.5f
         if (isCompleted(normalizedStatus)) {
@@ -249,6 +279,16 @@ class OrdersAdapter(
             holder.btnMap.setOnClickListener { openLocationLink(holder.itemView.context, mapsUrl) }
         } else {
             holder.btnMap.visibility = View.GONE
+        }
+
+        if (driverTrackUrl.isNotBlank()) {
+            holder.btnTrackDriver.visibility = View.VISIBLE
+            holder.btnTrackDriver.setOnClickListener {
+                openLocationLink(holder.itemView.context, driverTrackUrl)
+            }
+        } else {
+            holder.btnTrackDriver.visibility = View.GONE
+            holder.btnTrackDriver.setOnClickListener(null)
         }
 
         when (normalizedStatus) {
