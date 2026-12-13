@@ -35,10 +35,13 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.max
+import kotlin.math.roundToLong
 
 enum class OrderFilterTab {
     ACTIVE,
@@ -65,8 +68,126 @@ data class OrderItem(
     val vehicleType: String = "",
     val driverLat: String = "",
     val driverLng: String = "",
-    val isInsulated: Int = 1
+    val isInsulated: Int = 1,
+    val itemsSubtotal: Long? = null,
+    val couponDiscount: Long? = null,
+    val couponCode: String = "",
+    val deliveryFee: Long? = null,
+    val finalTotalAmount: Long? = null,
+    val trackingCode: String = ""
 )
+
+object OrderBillingHelper {
+
+    fun parseAmount(raw: String?): Long? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw.replace(",", "")
+            .replace("٬", "")
+            .replace("٫", ".")
+        val match = Regex("""-?\d+(?:\.\d+)?""").find(cleaned) ?: return null
+        val num = match.value.toDoubleOrNull() ?: return null
+        return num.roundToLong()
+    }
+
+    fun formatIqd(amount: Long): String {
+        val nf = NumberFormat.getNumberInstance(Locale.US)
+        return "${nf.format(amount)} د.ع"
+    }
+
+    private fun extractNumberFromLines(lines: List<String>, prefixes: List<String>): Long? {
+        for (raw in lines) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            val matched = prefixes.any { p ->
+                line.startsWith("$p:") || line.startsWith("$p :") || line.startsWith("$p：") || line.contains("$p:")
+            }
+            if (matched) {
+                val afterColon = line.substringAfter(":", "").substringAfter("：", "").trim()
+                val parsed = parseAmount(afterColon) ?: parseAmount(line)
+                if (parsed != null) return parsed
+            }
+        }
+        return null
+    }
+
+    private fun sumItemsFromDetails(details: String): Long? {
+        var sum = 0L
+        var foundAny = false
+        for (rawLine in details.lines()) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("🥤") || line.contains("المشروب:")) {
+                val drinkPrice = Regex("""\(([+-]?\d[\d,]*(?:\.\d+)?)\s*دينار\)""").find(line)?.groupValues?.get(1)
+                val p = parseAmount(drinkPrice)
+                if (p != null) {
+                    sum += p
+                    foundAny = true
+                }
+                continue
+            }
+            val itemPriceMatch = Regex("""×\s*\d+\s*[-–—]\s*([\d,]+(?:\.\d+)?)""").find(line)
+                ?: Regex("""\(\s*([\d,]+(?:\.\d+)?)\s*د\.?ع?\)""").find(line)
+            if (itemPriceMatch != null) {
+                val p = parseAmount(itemPriceMatch.groupValues[1])
+                if (p != null) {
+                    sum += p
+                    foundAny = true
+                }
+            }
+        }
+        return if (foundAny && sum > 0L) sum else null
+    }
+
+    data class ComputedBilling(
+        val itemsSubtotal: Long,
+        val discountAmount: Long,
+        val netItemsAmount: Long,
+        val deliveryFee: Long,
+        val finalTotal: Long,
+        val couponCode: String
+    )
+
+    fun computeBilling(order: OrderItem): ComputedBilling {
+        val lines = order.details.lines()
+
+        val parsedFinal = order.finalTotalAmount
+            ?: extractNumberFromLines(lines, listOf("المجموع النهائي", "الإجمالي النهائي", "الاجمالي النهائي"))
+            ?: parseAmount(order.total)
+            ?: 0L
+
+        val parsedDiscount = (order.couponDiscount
+            ?: extractNumberFromLines(lines, listOf("الخصم", "خصم الكوبون", "قيمة الخصم"))
+            ?: 0L).coerceAtLeast(0L)
+
+        val parsedDelivery = (order.deliveryFee
+            ?: extractNumberFromLines(lines, listOf("أجرة التوصيل", "اجرة التوصيل", "التوصيل", "كروة التوصيل", "الكروة"))
+            ?: 0L).coerceAtLeast(0L)
+
+        val explicitSubtotal = order.itemsSubtotal
+            ?: extractNumberFromLines(lines, listOf("قيمة الطلب (الأصناف)", "قيمة الطلب", "مجموع الأصناف", "مجموع الاصناف", "المجموع الفرعي"))
+
+        val summedItems = sumItemsFromDetails(order.details)
+
+        val rawSubtotal = when {
+            explicitSubtotal != null && explicitSubtotal > 0L -> explicitSubtotal
+            summedItems != null && summedItems > 0L -> summedItems
+            else -> max(0L, parsedFinal - parsedDelivery + parsedDiscount)
+        }
+
+        val effectiveDiscount = parsedDiscount.coerceAtMost(rawSubtotal)
+        val netItems = max(0L, rawSubtotal - effectiveDiscount)
+        val finalTotal = if (parsedFinal > 0L) parsedFinal else max(0L, netItems + parsedDelivery)
+
+        return ComputedBilling(
+            itemsSubtotal = rawSubtotal,
+            discountAmount = effectiveDiscount,
+            netItemsAmount = netItems,
+            deliveryFee = parsedDelivery,
+            finalTotal = finalTotal,
+            couponCode = order.couponCode
+        )
+    }
+}
 
 class MainActivity : AppCompatActivity() {
 
@@ -260,12 +381,16 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
+            val billing = OrderBillingHelper.computeBilling(order)
             val locUrl = resolveLocationUrl(order)
             val message = buildString {
                 append("مرحباً ${order.customerName}،\n")
                 append("بخصوص طلبك رقم #${order.displayNumber} من فريش فرايز.\n")
                 if (order.orderDateTime.isNotBlank()) append("الوقت والتاريخ: ${order.orderDateTime}\n")
-                if (order.total.isNotBlank()) append("الإجمالي: ${order.total}\n")
+                append("قيمة الطلب: ${OrderBillingHelper.formatIqd(billing.itemsSubtotal)}\n")
+                if (billing.discountAmount > 0L) append("الخصم: -${OrderBillingHelper.formatIqd(billing.discountAmount)}\n")
+                if (billing.deliveryFee > 0L) append("أجرة التوصيل: ${OrderBillingHelper.formatIqd(billing.deliveryFee)}\n")
+                append("المجموع النهائي: ${OrderBillingHelper.formatIqd(billing.finalTotal)}\n")
                 if (locUrl.isNotBlank()) append("موقع التوصيل: $locUrl\n")
                 append("نحن بخدمتك.")
             }.trim()
@@ -367,7 +492,7 @@ class MainActivity : AppCompatActivity() {
                 val isLast = highlightLastLine && idx == lines.lastIndex
                 addView(TextView(context).apply {
                     text = rowText
-                    textSize = if (isLast) 17f else 15.5f
+                    textSize = if (isLast) 17.5f else 15.5f
                     setTypeface(
                         typeface,
                         if (isLast) Typeface.BOLD else Typeface.NORMAL
@@ -380,6 +505,20 @@ class MainActivity : AppCompatActivity() {
                 })
             }
         }
+    }
+
+    private fun buildBillingRows(order: OrderItem): List<Pair<String, String>> {
+        val b = OrderBillingHelper.computeBilling(order)
+        val rows = mutableListOf<Pair<String, String>>()
+        rows.add("حساب الطلبات (الأصناف)" to OrderBillingHelper.formatIqd(b.itemsSubtotal))
+        if (b.discountAmount > 0L) {
+            val couponLabel = if (b.couponCode.isNotBlank()) "الخصم (${b.couponCode})" else "الخصم"
+            rows.add(couponLabel to "-${OrderBillingHelper.formatIqd(b.discountAmount)}")
+            rows.add("صافي الطلب بعد الخصم" to OrderBillingHelper.formatIqd(b.netItemsAmount))
+        }
+        rows.add("أجرة التوصيل" to OrderBillingHelper.formatIqd(b.deliveryFee))
+        rows.add("المجموع النهائي" to OrderBillingHelper.formatIqd(b.finalTotal))
+        return rows
     }
 
     private fun showOrderDialog(order: OrderItem) {
@@ -410,6 +549,7 @@ class MainActivity : AppCompatActivity() {
                 add("الزبون: ${order.customerName}")
                 if (orderTimeOnce.isNotBlank()) add("وقت الطلب: $orderTimeOnce")
                 if (order.phone.isNotBlank()) add("الهاتف: ${order.phone}")
+                if (order.trackingCode.isNotBlank()) add("كود التتبع: ${order.trackingCode}")
                 for (cLine in sections.extraCustomerLines) {
                     if (!shouldHideFromOrderDialog(cLine)) add(cLine)
                 }
@@ -421,19 +561,7 @@ class MainActivity : AppCompatActivity() {
                 listOf("لا توجد أصناف إضافية")
             }
 
-            val billingLines = mutableListOf<String>().apply {
-                for ((label, value) in sections.billingLines) {
-                    if (shouldHideFromOrderDialog(label) || shouldHideFromOrderDialog(value)) continue
-                    if (value.isNotBlank()) {
-                        add("$label: $value")
-                    } else {
-                        add(label)
-                    }
-                }
-                if (order.total.isNotBlank()) {
-                    add("المجموع النهائي: ${order.total}")
-                }
-            }
+            val billingLines = buildBillingRows(order).map { (label, valStr) -> "$label: $valStr" }
 
             val dispatchLabel = when {
                 order.driverName.isNotBlank() || order.dispatchStatus.lowercase().trim() in setOf("accepted", "picked_up", "delivered") -> {
@@ -596,8 +724,8 @@ class MainActivity : AppCompatActivity() {
 
         val billingKeywords = listOf(
             "توصيل", "التوصيل", "كروة", "الكروة", "أجرة", "اجرة",
-            "خصم", "الخصم", "كوبون", "الكوبون", "حساب الطلبات",
-            "مجموع الأصناف", "مجموع الاصناف", "المجموع الفرعي", "المجموع النهائي", "الإجمالي"
+            "خصم", "الخصم", "كوبون", "الكوبون", "حساب الطلبات", "قيمة الطلب",
+            "مجموع الأصناف", "مجموع الاصناف", "المجموع الفرعي", "المجموع النهائي", "الإجمالي", "صافي الطلب"
         )
         val customerKeywords = listOf("عنوان", "العنوان", "منطقة", "المنطقة", "شارع", "الشارع")
 
@@ -647,6 +775,7 @@ class MainActivity : AppCompatActivity() {
     private fun printThermalReceipt(order: OrderItem) {
         try {
             val sections = splitDetailsIntoSections(order.details)
+            val rows = buildBillingRows(order)
             val orderTimeHtml = if (order.orderDateTime.isNotBlank()) {
                 "<div class=\"order-time\">${escapeHtml(order.orderDateTime)}</div>"
             } else {
@@ -658,20 +787,24 @@ class MainActivity : AppCompatActivity() {
                 if (order.phone.isNotBlank()) {
                     append("<div class=\"line\"><span class=\"bold\">الهاتف:</span> ${escapeHtml(order.phone)}</div>")
                 }
+                if (order.trackingCode.isNotBlank()) {
+                    append("<div class=\"line\"><span class=\"bold\">كود التتبع:</span> ${escapeHtml(order.trackingCode)}</div>")
+                }
                 for (cLine in sections.extraCustomerLines) {
                     append("<div class=\"line\">${escapeHtml(cLine)}</div>")
                 }
             }
 
             val billingRowsHtml = buildString {
-                for ((label, value) in sections.billingLines) {
-                    if (value.isNotBlank()) {
-                        append("<div class=\"calc-row\"><span>${escapeHtml(label)}</span><span class=\"bold\">${escapeHtml(value)}</span></div>")
+                for ((idx, pair) in rows.withIndex()) {
+                    val (label, value) = pair
+                    val isFinal = idx == rows.lastIndex
+                    if (isFinal) {
+                        append("<div class=\"grand-total\"><span>${escapeHtml(label)}:</span><span>${escapeHtml(value)}</span></div>")
                     } else {
-                        append("<div class=\"calc-row\"><span>${escapeHtml(label)}</span><span></span></div>")
+                        append("<div class=\"calc-row\"><span>${escapeHtml(label)}</span><span class=\"bold\">${escapeHtml(value)}</span></div>")
                     }
                 }
-                append("<div class=\"grand-total\"><span>المجموع النهائي:</span><span>${escapeHtml(order.total)}</span></div>")
             }
 
             val htmlReceipt = """
@@ -986,6 +1119,17 @@ class MainActivity : AppCompatActivity() {
         return ""
     }
 
+    private fun cleanOptLong(obj: JSONObject, keys: List<String>): Long? {
+        for (k in keys) {
+            if (obj.has(k) && !obj.isNull(k)) {
+                val raw = obj.opt(k)?.toString()?.trim()
+                val parsed = OrderBillingHelper.parseAmount(raw)
+                if (parsed != null) return parsed
+            }
+        }
+        return null
+    }
+
     private fun parseOrdersJson(jsonText: String): List<OrderItem> {
         val result = mutableListOf<OrderItem>()
         if (jsonText.isBlank()) return result
@@ -1037,6 +1181,13 @@ class MainActivity : AppCompatActivity() {
             val driverLng = cleanOptString(itemObj, listOf("driver_lng"))
             val isInsulated = itemObj.optInt("is_insulated", 1)
 
+            val itemsSubtotal = cleanOptLong(itemObj, listOf("items_subtotal", "subtotal", "raw_total", "items_total"))
+            val couponDiscount = cleanOptLong(itemObj, listOf("coupon_discount", "discount", "discount_amount"))
+            val couponCode = cleanOptString(itemObj, listOf("coupon_code", "coupon"))
+            val deliveryFee = cleanOptLong(itemObj, listOf("delivery_fee", "shipping_fee"))
+            val finalTotalAmount = cleanOptLong(itemObj, listOf("final_total", "grand_total", "total_amount"))
+            val trackingCode = cleanOptString(itemObj, listOf("tracking_code"))
+
             val (extractedDt, cleanedDetails) = extractDateTimeFromDetails(rawDetails)
             val finalDateTime = if (jsonDateTime.isNotBlank()) jsonDateTime else extractedDt
             val finalDetails = if (jsonDateTime.isNotBlank()) rawDetails else cleanedDetails
@@ -1062,7 +1213,13 @@ class MainActivity : AppCompatActivity() {
                     vehicleType = vehicleType,
                     driverLat = driverLat,
                     driverLng = driverLng,
-                    isInsulated = isInsulated
+                    isInsulated = isInsulated,
+                    itemsSubtotal = itemsSubtotal,
+                    couponDiscount = couponDiscount,
+                    couponCode = couponCode,
+                    deliveryFee = deliveryFee,
+                    finalTotalAmount = finalTotalAmount,
+                    trackingCode = trackingCode
                 )
             )
         }
