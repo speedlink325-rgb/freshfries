@@ -128,15 +128,11 @@ class OrdersAdapter(
 
     private fun extractSummaryLines(order: OrderItem): String {
         var addressLine = ""
-        var itemsAccountLine = ""
-
         val addressPrefixes = listOf("العنوان", "عنوان", "المنطقة", "منطقة", "الشارع", "شارع")
-        val itemsAccountPrefixes = listOf("حساب الطلبات", "مجموع الأصناف", "مجموع الاصناف", "المجموع الفرعي")
 
         for (rawLine in order.details.lines()) {
             val line = rawLine.trim()
             if (line.isEmpty()) continue
-
             if (addressLine.isBlank()) {
                 val matchedAddr = addressPrefixes.any { prefix ->
                     line.startsWith("$prefix:") || line.startsWith("$prefix :") || line.startsWith("$prefix：")
@@ -144,21 +140,11 @@ class OrdersAdapter(
                 if (matchedAddr) {
                     val value = line.substringAfter(":", "").substringAfter("：", "").trim()
                     addressLine = if (value.isNotBlank()) "العنوان: $value" else line
-                    continue
-                }
-            }
-
-            if (itemsAccountLine.isBlank()) {
-                val matchedAccount = itemsAccountPrefixes.any { prefix ->
-                    line.startsWith("$prefix:") || line.startsWith("$prefix :") || line.startsWith("$prefix：")
-                }
-                if (matchedAccount) {
-                    val value = line.substringAfter(":", "").substringAfter("：", "").trim()
-                    itemsAccountLine = if (value.isNotBlank()) "حساب الطلبات: $value" else line
-                    continue
                 }
             }
         }
+
+        val billing = OrderBillingHelper.computeBilling(order)
 
         return buildString {
             if (order.phone.isNotBlank()) {
@@ -167,11 +153,14 @@ class OrdersAdapter(
             if (addressLine.isNotBlank()) {
                 append("$addressLine\n")
             }
-            if (itemsAccountLine.isNotBlank()) {
-                append("$itemsAccountLine\n")
-            } else if (order.total.isNotBlank()) {
-                append("حساب الطلبات: ${order.total}\n")
+            append("حساب الطلبات: ${OrderBillingHelper.formatIqd(billing.itemsSubtotal)}\n")
+            if (billing.discountAmount > 0L) {
+                append("الخصم: -${OrderBillingHelper.formatIqd(billing.discountAmount)}\n")
             }
+            if (billing.deliveryFee > 0L) {
+                append("أجرة التوصيل: ${OrderBillingHelper.formatIqd(billing.deliveryFee)}\n")
+            }
+            append("المجموع النهائي: ${OrderBillingHelper.formatIqd(billing.finalTotal)}")
         }.trim()
     }
 
