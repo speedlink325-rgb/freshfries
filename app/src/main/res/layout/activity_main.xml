@@ -6,7 +6,7 @@
     android:layoutDirection="rtl"
     android:orientation="vertical">
 
-    <!-- الشريط العلوي: لون بنفسجي مطابق لخلفية الشعار ليبدو لوناً واحداً -->
+    <!-- الشريط العلوي -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="96dp"
@@ -80,7 +80,7 @@
         android:textSize="14sp"
         android:textStyle="bold" />
 
-    <!-- منطقة الوسط: شعار خلفي خفيف في المنتصف مع قائمة الطلبات -->
+    <!-- منطقة الوسط -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
