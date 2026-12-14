@@ -18,25 +18,28 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
-          cache: 'gradle'
 
       - name: Setup Gradle 8.7
         uses: gradle/gradle-build-action@v3
         with:
           gradle-version: '8.7'
-          arguments: assembleDebug --stacktrace
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+          cache-read-only: false
 
       - name: Build Debug APK with retry on 429
         run: |
           set -o pipefail
+          if [ -f "./gradlew" ]; then
+            chmod +x gradlew
+            GRADLE_CMD="./gradlew"
+          else
+            GRADLE_CMD="gradle"
+          fi
+
           attempt=1
           max_attempts=3
           while [ $attempt -le $max_attempts ]; do
             echo "Build attempt $attempt of $max_attempts..."
-            if ./gradlew assembleDebug --stacktrace --no-daemon; then
+            if $GRADLE_CMD assembleDebug --stacktrace --no-daemon; then
               exit 0
             fi
             if [ $attempt -lt $max_attempts ]; then
