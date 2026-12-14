@@ -38,7 +38,7 @@ class OrdersAdapter(
             val nowMillis = System.currentTimeMillis()
             activeHolders.forEach { holder ->
                 val boundOrder = holder.currentOrder
-                if (boundOrder != null && !isCompletedOrCancelled(boundOrder.status)) {
+                if (boundOrder != null && !OrderStatusHelper.isTerminal(boundOrder.status)) {
                     holder.tvOrderTiming.text = formatElapsedSinceArrival(boundOrder, nowMillis)
                 }
             }
@@ -147,19 +147,11 @@ class OrdersAdapter(
         val billing = OrderBillingHelper.computeBilling(order)
 
         return buildString {
-            if (order.phone.isNotBlank()) {
-                append("الهاتف: ${order.phone}\n")
-            }
-            if (addressLine.isNotBlank()) {
-                append("$addressLine\n")
-            }
+            if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
+            if (addressLine.isNotBlank()) append("$addressLine\n")
             append("حساب الطلبات: ${OrderBillingHelper.formatIqd(billing.itemsSubtotal)}\n")
-            if (billing.discountAmount > 0L) {
-                append("الخصم: -${OrderBillingHelper.formatIqd(billing.discountAmount)}\n")
-            }
-            if (billing.deliveryFee > 0L) {
-                append("أجرة التوصيل: ${OrderBillingHelper.formatIqd(billing.deliveryFee)}\n")
-            }
+            if (billing.discountAmount > 0L) append("الخصم: -${OrderBillingHelper.formatIqd(billing.discountAmount)}\n")
+            if (billing.deliveryFee > 0L) append("أجرة التوصيل: ${OrderBillingHelper.formatIqd(billing.deliveryFee)}\n")
             append("المجموع النهائي: ${OrderBillingHelper.formatIqd(billing.finalTotal)}")
         }.trim()
     }
@@ -167,30 +159,30 @@ class OrdersAdapter(
     override fun onBindViewHolder(holder: OrderViewHolder, position: Int) {
         val order = orders[position]
         holder.currentOrder = order
-        val normalizedStatus = order.status.lowercase().trim()
+        val normalizedStatus = OrderStatusHelper.normalize(order.status)
         val mapsUrl = resolveMapsUrl(order)
         val driverTrackUrl = resolveDriverTrackUrl(order)
 
         holder.tvOrderHeader.textSize = 18.5f
         holder.tvOrderHeader.text = "طلب #${order.displayNumber} - ${order.customerName}"
 
-        val statusInfo = when (normalizedStatus) {
-            "accepted", "confirmed", "preparing" -> Triple(
+        val statusInfo = when {
+            OrderStatusHelper.isPreparing(normalizedStatus) -> Triple(
                 "تم الاستلام وجاري التحضير",
                 Color.parseColor("#1E3A8A"),
                 Color.parseColor("#DBEAFE")
             )
-            "ready", "handed_to_driver" -> Triple(
+            normalizedStatus in setOf("ready", "handed_to_driver", "out_for_delivery") -> Triple(
                 "تم تسليم للمندوب",
                 Color.parseColor("#0369A1"),
                 Color.parseColor("#E0F2FE")
             )
-            "completed", "done" -> Triple(
+            OrderStatusHelper.isCompleted(normalizedStatus) -> Triple(
                 "مكتمل",
                 Color.parseColor("#166534"),
                 Color.parseColor("#DCFCE7")
             )
-            "cancelled", "canceled", "rejected", "refused" -> Triple(
+            OrderStatusHelper.isCancelled(normalizedStatus) -> Triple(
                 "تم الرفض",
                 Color.parseColor("#991B1B"),
                 Color.parseColor("#FEE2E2")
@@ -209,12 +201,12 @@ class OrdersAdapter(
         holder.tvOrderStatusBadge.setPadding(16, 6, 16, 6)
 
         val dispatchStatusText = when {
-            order.driverName.isNotBlank() || order.dispatchStatus.lowercase().trim() in setOf("accepted", "picked_up", "delivered") -> {
+            order.driverName.isNotBlank() || OrderStatusHelper.normalize(order.dispatchStatus) in setOf("accepted", "picked_up", "delivered") -> {
                 val dName = if (order.driverName.isNotBlank()) order.driverName else "سائق"
                 "تم تعيين سائق: $dName"
             }
             order.dispatchStatus.equals("searching", ignoreCase = true) ||
-                normalizedStatus in setOf("accepted", "confirmed", "preparing") -> {
+                OrderStatusHelper.isPreparing(normalizedStatus) -> {
                 if (order.isInsulated == 1) "جاري البحث عن سائق (توصيل معزول)" else "جاري البحث عن سائق"
             }
             else -> ""
@@ -229,10 +221,10 @@ class OrdersAdapter(
         }
 
         holder.tvOrderTiming.textSize = 14.5f
-        if (isCompleted(normalizedStatus)) {
+        if (OrderStatusHelper.isCompleted(normalizedStatus)) {
             holder.tvOrderTiming.text = formatPreparationDuration(order)
             holder.tvOrderTiming.setTextColor(Color.parseColor("#166534"))
-        } else if (isCancelled(normalizedStatus)) {
+        } else if (OrderStatusHelper.isCancelled(normalizedStatus)) {
             holder.tvOrderTiming.text = formatElapsedSinceArrival(order, System.currentTimeMillis())
             holder.tvOrderTiming.setTextColor(Color.parseColor("#991B1B"))
         } else {
@@ -244,9 +236,7 @@ class OrdersAdapter(
         holder.tvOrderDetails.setLineSpacing(8f, 1.2f)
         holder.tvOrderDetails.text = extractSummaryLines(order)
 
-        holder.btnViewOrder.setOnClickListener {
-            onViewClick(order)
-        }
+        holder.btnViewOrder.setOnClickListener { onViewClick(order) }
         if (mapsUrl.isNotBlank()) {
             holder.btnViewOrder.setOnLongClickListener {
                 openLocationLink(holder.itemView.context, mapsUrl)
@@ -280,20 +270,20 @@ class OrdersAdapter(
             holder.btnTrackDriver.setOnClickListener(null)
         }
 
-        when (normalizedStatus) {
-            "accepted", "confirmed", "preparing" -> {
+        when {
+            OrderStatusHelper.isPreparing(normalizedStatus) -> {
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
                 holder.btnReady.visibility = View.VISIBLE
                 holder.btnPrint.visibility = View.VISIBLE
             }
-            "ready", "handed_to_driver", "completed", "done" -> {
+            OrderStatusHelper.isCompleted(normalizedStatus) -> {
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
                 holder.btnReady.visibility = View.GONE
                 holder.btnPrint.visibility = View.VISIBLE
             }
-            "cancelled", "canceled", "rejected", "refused" -> {
+            OrderStatusHelper.isCancelled(normalizedStatus) -> {
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
                 holder.btnReady.visibility = View.GONE
@@ -315,19 +305,6 @@ class OrdersAdapter(
 
     override fun getItemCount(): Int = orders.size
 
-    private fun isCompleted(status: String): Boolean {
-        return status in setOf("completed", "done", "delivered", "ready", "handed_to_driver")
-    }
-
-    private fun isCancelled(status: String): Boolean {
-        return status in setOf("cancelled", "canceled", "rejected", "refused")
-    }
-
-    private fun isCompletedOrCancelled(status: String): Boolean {
-        val s = status.lowercase().trim()
-        return isCompleted(s) || isCancelled(s)
-    }
-
     private fun formatElapsedSinceArrival(order: OrderItem, nowMillis: Long): String {
         val createdMillis = parseOrderTimestamp(order.orderDateTime, nowMillis)
             ?: return if (order.orderDateTime.isNotBlank()) order.orderDateTime else "منذ قليل"
@@ -340,7 +317,6 @@ class OrdersAdapter(
         val nowMillis = System.currentTimeMillis()
         val startMillis = parseOrderTimestamp(order.acceptedAt, nowMillis)
             ?: parseOrderTimestamp(order.orderDateTime, nowMillis)
-
         val endMillis = parseOrderTimestamp(order.completedAt, nowMillis)
 
         if (startMillis != null && endMillis != null && endMillis >= startMillis) {
@@ -401,9 +377,7 @@ class OrdersAdapter(
                         timeZone = TimeZone.getTimeZone(tzId)
                     }
                     val parsed: Date? = sdf.parse(cleaned)
-                    if (parsed != null) {
-                        candidates.add(parsed.time)
-                    }
+                    if (parsed != null) candidates.add(parsed.time)
                 } catch (_: Exception) {
                 }
             }
