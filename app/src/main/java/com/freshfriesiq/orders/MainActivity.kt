@@ -461,13 +461,13 @@ class MainActivity : AppCompatActivity() {
                 val code = conn.responseCode
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                 val body = stream?.let { BufferedReader(InputStreamReader(it, "UTF-8")).use { r -> r.readText() } }.orEmpty()
-                val json = try { JSONObject(body.trim()) } catch (_: Throwable) { null }
+                val json: JSONObject? = try { JSONObject(body.trim()) } catch (_: Throwable) { null }
 
                 val isAccepted = code in 200..299 &&
-                    json?.optBoolean("ok", false) == true &&
-                    json.optBoolean("accepted", false)
+                    (json?.optBoolean("ok", false) == true) &&
+                    (json?.optBoolean("accepted", false) == true)
 
-                if (isAccepted) {
+                if (isAccepted && json != null) {
                     val dName = json.optString("driver_name", "").trim()
                     val dPhone = json.optString("driver_phone", "").trim()
                     val dVehicle = json.optString("vehicle_type", "").trim()
@@ -1519,16 +1519,18 @@ class MainActivity : AppCompatActivity() {
                     BufferedReader(InputStreamReader(s, "UTF-8")).use { it.readText() }
                 } ?: ""
 
-                val jsonObj = try {
+                val jsonObj: JSONObject? = try {
                     JSONObject(rawBody.trim())
                 } catch (_: Throwable) {
                     null
                 }
 
-                val isSuccess = responseCode in 200..299 && (jsonObj?.optBoolean("ok", false) == true ||
-                    jsonObj?.optBoolean("success", false) == true ||
+                val isSuccess = responseCode in 200..299 && (
+                    (jsonObj?.optBoolean("ok", false) == true) ||
+                    (jsonObj?.optBoolean("success", false) == true) ||
                     rawBody.contains("\"ok\":true", ignoreCase = true) ||
-                    rawBody.contains("\"success\":true", ignoreCase = true))
+                    rawBody.contains("\"success\":true", ignoreCase = true)
+                )
 
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
