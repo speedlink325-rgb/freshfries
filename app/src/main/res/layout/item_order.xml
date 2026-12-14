@@ -153,6 +153,17 @@
         </LinearLayout>
 
         <Button
+            android:id="@+id/btnAssignDriver"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:backgroundTint="#7E22CE"
+            android:text="تعيين سائق"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <Button
             android:id="@+id/btnTrackDriver"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
