@@ -212,11 +212,6 @@ object OrderBillingHelper {
     fun computeBilling(order: OrderItem): ComputedBilling {
         val lines = order.details.lines()
 
-        val parsedFinal = order.finalTotalAmount
-            ?: extractNumberFromLines(lines, listOf("المجموع النهائي", "الإجمالي النهائي", "الاجمالي النهائي"))
-            ?: parseAmount(order.total)
-            ?: 0L
-
         val parsedDiscount = (order.couponDiscount
             ?: extractNumberFromLines(lines, listOf("الخصم", "خصم الكوبون", "قيمة الخصم"))
             ?: 0L).coerceAtLeast(0L)
@@ -230,15 +225,27 @@ object OrderBillingHelper {
 
         val summedItems = sumItemsFromDetails(order.details)
 
+        val parsedFinalFromField = order.finalTotalAmount
+            ?: extractNumberFromLines(lines, listOf("المجموع النهائي", "الإجمالي النهائي", "الاجمالي النهائي"))
+            ?: parseAmount(order.total)
+            ?: 0L
+
         val rawSubtotal = when {
             explicitSubtotal != null && explicitSubtotal > 0L -> explicitSubtotal
             summedItems != null && summedItems > 0L -> summedItems
-            else -> max(0L, parsedFinal - parsedDelivery + parsedDiscount)
+            parsedFinalFromField > 0L -> max(0L, parsedFinalFromField - parsedDelivery + parsedDiscount)
+            else -> 0L
         }
 
         val effectiveDiscount = parsedDiscount.coerceAtMost(rawSubtotal)
         val netItems = max(0L, rawSubtotal - effectiveDiscount)
-        val finalTotal = if (parsedFinal > 0L) parsedFinal else max(0L, netItems + parsedDelivery)
+        val computedWithDelivery = max(0L, netItems + parsedDelivery)
+
+        val finalTotal = when {
+            parsedDelivery > 0L && parsedFinalFromField < computedWithDelivery -> computedWithDelivery
+            parsedFinalFromField > 0L -> parsedFinalFromField
+            else -> computedWithDelivery
+        }
 
         return ComputedBilling(
             itemsSubtotal = rawSubtotal,
@@ -1341,19 +1348,19 @@ class MainActivity : AppCompatActivity() {
 
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
-                    val isSuccess = code in 200..299 && try {
-                        val json = JSONObject(bodyText)
-                        json.optBoolean("success", false) || bodyText.contains("\"success\":true")
+                    val parsedJson = try {
+                        JSONObject(bodyText)
                     } catch (_: Throwable) {
-                        bodyText.contains("\"success\":true")
+                        null
                     }
 
+                    val isSuccess = code in 200..299 && (
+                        parsedJson?.optBoolean("success", false) == true ||
+                            bodyText.contains("\"success\":true")
+                        )
+
                     if (isSuccess) {
-                        val serverNotif = try {
-                            JSONObject(bodyText).optString("customer_notification", "")
-                        } catch (_: Throwable) {
-                            ""
-                        }
+                        val serverNotif = parsedJson?.optString("customer_notification", "").orEmpty()
 
                         val fallbackNotif = when {
                             OrderStatusHelper.isPreparing(newStatus) -> "تم الاستلام وجاري التحضير"
@@ -1401,10 +1408,22 @@ class MainActivity : AppCompatActivity() {
                             refreshDisplayedOrders()
                         }
                     } else {
+                        val serverMsg = parsedJson?.optString("message", "")
+                            ?.takeIf { it.isNotBlank() }
+                            ?: parsedJson?.optString("error", "")
+                                ?.takeIf { it.isNotBlank() }
+                            ?: ""
+                        val errorDisplay = if (serverMsg.isNotBlank()) {
+                            "تعذر تحديث حالة الطلب: $serverMsg"
+                        } else if (code !in 200..299) {
+                            "تعذر تحديث حالة الطلب (HTTP $code)"
+                        } else {
+                            "تعذر تحديث حالة الطلب"
+                        }
                         Toast.makeText(
                             this@MainActivity,
-                            "تعذر تحديث حالة الطلب",
-                            Toast.LENGTH_SHORT
+                            errorDisplay,
+                            Toast.LENGTH_LONG
                         ).show()
                     }
                 }
