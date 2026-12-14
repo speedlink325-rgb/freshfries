@@ -27,6 +27,7 @@ class OrdersAdapter(
     private val onConfirmClick: (OrderItem) -> Unit,
     private val onReadyClick: (OrderItem) -> Unit,
     private val onCancelClick: (OrderItem) -> Unit,
+    private val onAssignDriverClick: (OrderItem) -> Unit,
     private val onPrintClick: (OrderItem) -> Unit
 ) : RecyclerView.Adapter<OrdersAdapter.OrderViewHolder>() {
 
@@ -67,6 +68,7 @@ class OrdersAdapter(
         val btnConfirm: Button = itemView.findViewById(R.id.btnConfirm)
         val btnReady: Button = itemView.findViewById(R.id.btnReady)
         val btnCancel: Button = itemView.findViewById(R.id.btnCancel)
+        val btnAssignDriver: Button = itemView.findViewById(R.id.btnAssignDriver)
         val btnTrackDriver: Button = itemView.findViewById(R.id.btnTrackDriver)
         val btnPrint: Button = itemView.findViewById(R.id.btnPrint)
         var currentOrder: OrderItem? = null
@@ -275,24 +277,28 @@ class OrdersAdapter(
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
                 holder.btnReady.visibility = View.VISIBLE
+                holder.btnAssignDriver.visibility = View.VISIBLE
                 holder.btnPrint.visibility = View.VISIBLE
             }
             OrderStatusHelper.isCompleted(normalizedStatus) -> {
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
                 holder.btnReady.visibility = View.GONE
+                holder.btnAssignDriver.visibility = View.GONE
                 holder.btnPrint.visibility = View.VISIBLE
             }
             OrderStatusHelper.isCancelled(normalizedStatus) -> {
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
                 holder.btnReady.visibility = View.GONE
+                holder.btnAssignDriver.visibility = View.GONE
                 holder.btnPrint.visibility = View.GONE
             }
             else -> {
                 holder.btnConfirm.visibility = View.VISIBLE
                 holder.btnCancel.visibility = View.VISIBLE
                 holder.btnReady.visibility = View.GONE
+                holder.btnAssignDriver.visibility = View.GONE
                 holder.btnPrint.visibility = View.GONE
             }
         }
@@ -300,6 +306,7 @@ class OrdersAdapter(
         holder.btnConfirm.setOnClickListener { onConfirmClick(order) }
         holder.btnReady.setOnClickListener { onReadyClick(order) }
         holder.btnCancel.setOnClickListener { onCancelClick(order) }
+        holder.btnAssignDriver.setOnClickListener { onAssignDriverClick(order) }
         holder.btnPrint.setOnClickListener { onPrintClick(order) }
     }
 
