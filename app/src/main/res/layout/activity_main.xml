@@ -19,6 +19,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:layout_gravity="center"
+            android:layout_marginHorizontal="110dp"
             android:contentDescription="شعار فريش فرايز"
             android:scaleType="fitCenter"
             android:src="@drawable/logo" />
@@ -100,6 +101,7 @@
             android:id="@+id/rvOrders"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:clipToPadding="false"
             android:padding="8dp" />
     </FrameLayout>
 
