@@ -112,20 +112,23 @@ class OrdersAdapter(
         return ""
     }
 
+    private fun isDriverAccepted(order: OrderItem): Boolean {
+        val disp = OrderStatusHelper.normalize(order.dispatchStatus)
+        return disp in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
+            (order.driverName.isNotBlank() && disp != "offered" && disp != "searching")
+    }
+
     private fun resolveDriverTrackUrl(order: OrderItem): String {
+        if (!isDriverAccepted(order)) return ""
         if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
             return "https://www.google.com/maps/search/?api=1&query=${order.driverLat.trim()},${order.driverLng.trim()}"
         }
-        val disp = OrderStatusHelper.normalize(order.dispatchStatus)
-        if (order.driverName.isNotBlank() || disp in setOf("accepted", "picked_up", "delivered", "on_the_way")) {
-            val query = if (order.driverName.isNotBlank()) {
-                Uri.encode("${order.driverName} النجف")
-            } else {
-                "32.0113690,44.3677650"
-            }
-            return "https://www.google.com/maps/search/?api=1&query=$query"
+        val query = if (order.driverName.isNotBlank()) {
+            Uri.encode("${order.driverName} النجف")
+        } else {
+            "32.0113690,44.3677650"
         }
-        return ""
+        return "https://www.google.com/maps/search/?api=1&query=$query"
     }
 
     private fun openLocationLink(context: Context, mapsUrl: String) {
@@ -212,11 +215,9 @@ class OrdersAdapter(
         holder.tvOrderStatusBadge.setBackgroundColor(statusInfo.third)
         holder.tvOrderStatusBadge.setPadding(16, 6, 16, 6)
 
-        val hasAssignedDriver = order.driverName.isNotBlank() ||
-            normalizedDispatch in setOf("accepted", "picked_up", "delivered", "on_the_way")
-
+        val acceptedDriver = isDriverAccepted(order)
         val dispatchBannerText = when {
-            hasAssignedDriver -> {
+            acceptedDriver -> {
                 val dName = if (order.driverName.isNotBlank()) order.driverName else "سائق"
                 val extra = listOfNotNull(
                     order.vehicleType.takeIf { it.isNotBlank() },
@@ -228,13 +229,9 @@ class OrdersAdapter(
                     "تم تعيين سائق: $dName"
                 }
             }
-            normalizedDispatch == "searching" -> {
+            normalizedDispatch in setOf("searching", "offered") -> {
                 val zoneLabel = if (order.searchRadiusKm > 0) "نطاق ${order.searchRadiusKm} كم" else "نطاق 1 كم"
-                if (order.isInsulated == 1) {
-                    "جاري البحث عن سائق ($zoneLabel - توصيل معزول)"
-                } else {
-                    "جاري البحث عن سائق ($zoneLabel)"
-                }
+                "جاري البحث عن سائق ($zoneLabel)"
             }
             else -> ""
         }
