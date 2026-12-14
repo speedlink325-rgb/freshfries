@@ -448,6 +448,21 @@ class MainActivity : AppCompatActivity() {
         return ""
     }
 
+    private fun resolveDriverTrackUrl(order: OrderItem): String {
+        if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
+            return "https://www.google.com/maps/search/?api=1&query=${order.driverLat.trim()},${order.driverLng.trim()}"
+        }
+        if (order.driverName.isNotBlank() || OrderStatusHelper.normalize(order.dispatchStatus) in setOf("accepted", "picked_up", "delivered")) {
+            val query = if (order.driverName.isNotBlank()) {
+                Uri.encode("${order.driverName} النجف")
+            } else {
+                "32.0113690,44.3677650"
+            }
+            return "https://www.google.com/maps/search/?api=1&query=$query"
+        }
+        return ""
+    }
+
     private fun openWhatsAppChat(order: OrderItem) {
         try {
             val waPhone = normalizeIraqPhone(order.phone)
@@ -705,19 +720,11 @@ class MainActivity : AppCompatActivity() {
 
             val billingLines = buildBillingRows(order).map { (label, valStr) -> "$label: $valStr" }
 
-            val dispatchLabel = when {
-                order.driverName.isNotBlank() || OrderStatusHelper.normalize(order.dispatchStatus) in setOf("accepted", "picked_up", "delivered") -> {
-                    val dName = if (order.driverName.isNotBlank()) order.driverName else "سائق"
-                    "تم تعيين سائق: $dName"
-                }
-                order.dispatchStatus.equals("searching", ignoreCase = true) -> {
-                    if (order.isInsulated == 1) "جاري البحث عن سائق (توصيل معزول)" else "جاري البحث عن سائق"
-                }
-                else -> ""
-            }
+            val hasAssignedDriver = order.driverName.isNotBlank() ||
+                OrderStatusHelper.normalize(order.dispatchStatus) in setOf("accepted", "picked_up", "delivered")
 
             val driverLines = mutableListOf<String>().apply {
-                if (dispatchLabel.isNotBlank()) add("الحالة: $dispatchLabel")
+                if (hasAssignedDriver) add("الحالة: تم تعيين سائق")
                 if (order.driverName.isNotBlank()) add("اسم السائق: ${order.driverName}")
                 if (order.driverPhone.isNotBlank()) add("هاتف السائق: ${order.driverPhone}")
                 if (order.vehicleType.isNotBlank()) add("المركبة: ${order.vehicleType}")
@@ -749,11 +756,7 @@ class MainActivity : AppCompatActivity() {
                 addView(container)
             }
 
-            val driverTrackUrl = if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
-                "https://www.google.com/maps/search/?api=1&query=${order.driverLat.trim()},${order.driverLng.trim()}"
-            } else {
-                ""
-            }
+            val driverTrackUrl = resolveDriverTrackUrl(order)
             val locUrl = resolveLocationUrl(order)
 
             val builder = AlertDialog.Builder(this)
@@ -1098,16 +1101,19 @@ class MainActivity : AppCompatActivity() {
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
                     if (ok) {
+                        val confirmedName = json?.optString("driver_name", "").orEmpty().ifBlank { driver.name }
+                        val confirmedPhone = json?.optString("driver_phone", "").orEmpty().ifBlank { driver.phone }
+                        val confirmedVehicle = json?.optString("vehicle_type", "").orEmpty().ifBlank { driver.vehicleType }
                         val msg = json?.optString("message", "").orEmpty().ifBlank {
-                            "تم تعيين السائق ${driver.name} للطلب #${order.displayNumber}"
+                            "تم تعيين السائق $confirmedName للطلب #${order.displayNumber}"
                         }
                         Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                         val idx = allOrders.indexOfFirst { it.id == order.id }
                         if (idx != -1) {
                             allOrders[idx] = allOrders[idx].copy(
-                                driverName = driver.name,
-                                driverPhone = driver.phone,
-                                vehicleType = driver.vehicleType,
+                                driverName = confirmedName,
+                                driverPhone = confirmedPhone,
+                                vehicleType = confirmedVehicle,
                                 dispatchStatus = "accepted"
                             )
                             refreshDisplayedOrders()
