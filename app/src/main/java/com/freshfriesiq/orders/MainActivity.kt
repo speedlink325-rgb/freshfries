@@ -74,7 +74,8 @@ data class OrderItem(
     val couponCode: String = "",
     val deliveryFee: Long? = null,
     val finalTotalAmount: Long? = null,
-    val trackingCode: String = ""
+    val trackingCode: String = "",
+    val searchRadiusKm: Int = 1
 )
 
 object OrderStatusHelper {
@@ -260,27 +261,23 @@ object OrderBillingHelper {
 
 class MainActivity : AppCompatActivity() {
 
-    private data class AssignableDriver(
-        val id: Int,
-        val name: String,
-        val phone: String,
-        val vehicleType: String,
-        val isOnline: Boolean,
-        val isBusy: Boolean
-    )
-
     private val baseUrl = "https://freshfriesiq.com"
     private val ordersEndpoint = "/home/api_get_pending_orders.php"
     private val updateOrderEndpoint = "/home/api_update_order.php"
     private val assignDriverUrl = "https://tawsila-iq.com/api_assign_driver.php"
     private val apiKey = "speedlink147147"
     private val pollIntervalMs = 5000L
+    private val zoneExpandIntervalMs = 30000L
+    private val maxSearchRadiusKm = 15
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val allOrders = mutableListOf<OrderItem>()
     private val displayedOrders = mutableListOf<OrderItem>()
     private var adapter: OrdersAdapter? = null
     private var currentTab = OrderFilterTab.ACTIVE
+
+    private val activeSearchRadiusByOrder = mutableMapOf<String, Int>()
+    private val activeSearchRunnables = mutableMapOf<String, Runnable>()
 
     private var tvStatus: TextView? = null
     private var btnStopAlarm: Button? = null
@@ -331,7 +328,7 @@ class MainActivity : AppCompatActivity() {
                 onConfirmClick = { order -> updateOrderStatus(order.id, "preparing") },
                 onReadyClick = { order -> updateOrderStatus(order.id, "ready") },
                 onCancelClick = { order -> updateOrderStatus(order.id, "cancelled") },
-                onAssignDriverClick = { order -> showAssignDriverDialog(order) },
+                onAssignDriverClick = { order -> startNearestDriverDispatch(order) },
                 onPrintClick = { order -> printThermalReceipt(order) }
             )
             adapter = ordersAdapter
@@ -368,9 +365,136 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        stopAllDriverSearches()
         stopContinuousAlarm()
         adapter?.stopTicker()
         mainHandler.removeCallbacksAndMessages(null)
+    }
+
+    private fun stopDriverSearchForOrder(orderId: String) {
+        activeSearchRunnables.remove(orderId)?.let { mainHandler.removeCallbacks(it) }
+        activeSearchRadiusByOrder.remove(orderId)
+    }
+
+    private fun stopAllDriverSearches() {
+        activeSearchRunnables.values.forEach { mainHandler.removeCallbacks(it) }
+        activeSearchRunnables.clear()
+        activeSearchRadiusByOrder.clear()
+    }
+
+    private fun startNearestDriverDispatch(order: OrderItem) {
+        if (isFinishing || isDestroyed) return
+        stopDriverSearchForOrder(order.id)
+
+        val initialRadius = 1
+        activeSearchRadiusByOrder[order.id] = initialRadius
+        updateOrderSearchState(order.id, initialRadius, "searching")
+        Toast.makeText(this, "جاري إرسال الطلب للأقرب (نطاق 1 كم)...", Toast.LENGTH_SHORT).show()
+
+        dispatchToNearestInZone(order.id, initialRadius)
+
+        val expandRunnable = object : Runnable {
+            override fun run() {
+                if (isFinishing || isDestroyed) return
+                val currentOrder = allOrders.find { it.id == order.id } ?: return
+                val hasDriver = currentOrder.driverName.isNotBlank() ||
+                    OrderStatusHelper.normalize(currentOrder.dispatchStatus) in setOf("accepted", "picked_up", "delivered", "on_the_way")
+                if (hasDriver || OrderStatusHelper.isTerminal(currentOrder.status)) {
+                    stopDriverSearchForOrder(order.id)
+                    return
+                }
+
+                val prevRadius = activeSearchRadiusByOrder[order.id] ?: 1
+                if (prevRadius < maxSearchRadiusKm) {
+                    val nextRadius = prevRadius + 1
+                    activeSearchRadiusByOrder[order.id] = nextRadius
+                    updateOrderSearchState(order.id, nextRadius, "searching")
+                    dispatchToNearestInZone(order.id, nextRadius)
+                    mainHandler.postDelayed(this, zoneExpandIntervalMs)
+                } else {
+                    stopDriverSearchForOrder(order.id)
+                }
+            }
+        }
+
+        activeSearchRunnables[order.id] = expandRunnable
+        mainHandler.postDelayed(expandRunnable, zoneExpandIntervalMs)
+    }
+
+    private fun updateOrderSearchState(orderId: String, radiusKm: Int, dispatchStatus: String) {
+        val idx = allOrders.indexOfFirst { it.id == orderId }
+        if (idx != -1) {
+            allOrders[idx] = allOrders[idx].copy(
+                dispatchStatus = dispatchStatus,
+                searchRadiusKm = radiusKm
+            )
+            refreshDisplayedOrders()
+        }
+    }
+
+    private fun dispatchToNearestInZone(orderId: String, radiusKm: Int) {
+        Thread {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(assignDriverUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                }
+
+                val postData = "api_key=" + URLEncoder.encode(apiKey, "UTF-8") +
+                    "&mode=" + URLEncoder.encode("search_zone", "UTF-8") +
+                    "&order_id=" + URLEncoder.encode(orderId, "UTF-8") +
+                    "&radius_km=" + URLEncoder.encode(radiusKm.toString(), "UTF-8")
+
+                OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
+                    writer.write(postData)
+                    writer.flush()
+                }
+
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.let { BufferedReader(InputStreamReader(it, "UTF-8")).use { r -> r.readText() } }.orEmpty()
+                val json = try { JSONObject(body.trim()) } catch (_: Throwable) { null }
+
+                if (code in 200..299 && json?.optBoolean("ok", false) == true && json.optBoolean("matched", false)) {
+                    val dName = json.optString("driver_name", "").trim()
+                    val dPhone = json.optString("driver_phone", "").trim()
+                    val dVehicle = json.optString("vehicle_type", "").trim()
+                    val dLat = json.optString("driver_lat", "").trim()
+                    val dLng = json.optString("driver_lng", "").trim()
+
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        stopDriverSearchForOrder(orderId)
+                        val idx = allOrders.indexOfFirst { it.id == orderId }
+                        if (idx != -1) {
+                            allOrders[idx] = allOrders[idx].copy(
+                                driverName = if (dName.isNotBlank()) dName else allOrders[idx].driverName,
+                                driverPhone = if (dPhone.isNotBlank()) dPhone else allOrders[idx].driverPhone,
+                                vehicleType = if (dVehicle.isNotBlank()) dVehicle else allOrders[idx].vehicleType,
+                                driverLat = if (dLat.isNotBlank()) dLat else allOrders[idx].driverLat,
+                                driverLng = if (dLng.isNotBlank()) dLng else allOrders[idx].driverLng,
+                                dispatchStatus = "accepted"
+                            )
+                            refreshDisplayedOrders()
+                        }
+                        if (dName.isNotBlank()) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "قبل السائق $dName الطلب ضمن نطاق $radiusKm كم",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try { conn?.disconnect() } catch (_: Throwable) {}
+            }
+        }.start()
     }
 
     private fun switchTab(tab: OrderFilterTab) {
@@ -452,7 +576,8 @@ class MainActivity : AppCompatActivity() {
         if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
             return "https://www.google.com/maps/search/?api=1&query=${order.driverLat.trim()},${order.driverLng.trim()}"
         }
-        if (order.driverName.isNotBlank() || OrderStatusHelper.normalize(order.dispatchStatus) in setOf("accepted", "picked_up", "delivered")) {
+        val disp = OrderStatusHelper.normalize(order.dispatchStatus)
+        if (order.driverName.isNotBlank() || disp in setOf("accepted", "picked_up", "delivered", "on_the_way")) {
             val query = if (order.driverName.isNotBlank()) {
                 Uri.encode("${order.driverName} النجف")
             } else {
@@ -721,15 +846,19 @@ class MainActivity : AppCompatActivity() {
             val billingLines = buildBillingRows(order).map { (label, valStr) -> "$label: $valStr" }
 
             val hasAssignedDriver = order.driverName.isNotBlank() ||
-                OrderStatusHelper.normalize(order.dispatchStatus) in setOf("accepted", "picked_up", "delivered")
+                OrderStatusHelper.normalize(order.dispatchStatus) in setOf("accepted", "picked_up", "delivered", "on_the_way")
 
             val driverLines = mutableListOf<String>().apply {
-                if (hasAssignedDriver) add("الحالة: تم تعيين سائق")
-                if (order.driverName.isNotBlank()) add("اسم السائق: ${order.driverName}")
-                if (order.driverPhone.isNotBlank()) add("هاتف السائق: ${order.driverPhone}")
-                if (order.vehicleType.isNotBlank()) add("المركبة: ${order.vehicleType}")
-                if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
-                    add("موقع السائق: ${order.driverLat}, ${order.driverLng}")
+                if (hasAssignedDriver) {
+                    add("الحالة: تم تعيين سائق")
+                    if (order.driverName.isNotBlank()) add("اسم السائق: ${order.driverName}")
+                    if (order.driverPhone.isNotBlank()) add("هاتف السائق: ${order.driverPhone}")
+                    if (order.vehicleType.isNotBlank()) add("المركبة: ${order.vehicleType}")
+                    if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
+                        add("موقع السائق: ${order.driverLat}, ${order.driverLng}")
+                    }
+                } else if (OrderStatusHelper.normalize(order.dispatchStatus) == "searching") {
+                    add("الحالة: جاري البحث عن سائق (نطاق ${order.searchRadiusKm} كم)")
                 }
             }
 
@@ -1008,133 +1137,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showAssignDriverDialog(order: OrderItem) {
-        if (isFinishing || isDestroyed) return
-        Thread {
-            var conn: HttpURLConnection? = null
-            try {
-                val urlStr = "$assignDriverUrl?mode=list_drivers&api_key=" + URLEncoder.encode(apiKey, "UTF-8")
-                conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                }
-                val code = conn.responseCode
-                val body = BufferedReader(InputStreamReader(conn.inputStream, "UTF-8")).use { it.readText() }
-                val drivers = mutableListOf<AssignableDriver>()
-                if (code in 200..299) {
-                    val root = JSONObject(body)
-                    val arr = root.optJSONArray("drivers") ?: JSONArray()
-                    for (i in 0 until arr.length()) {
-                        val d = arr.optJSONObject(i) ?: continue
-                        drivers.add(
-                            AssignableDriver(
-                                id = d.optInt("id", 0),
-                                name = d.optString("driver_name", "سائق"),
-                                phone = d.optString("driver_phone", ""),
-                                vehicleType = d.optString("vehicle_type", ""),
-                                isOnline = d.optInt("is_online", 0) == 1,
-                                isBusy = d.optInt("is_busy", 0) == 1
-                            )
-                        )
-                    }
-                }
-                mainHandler.post {
-                    if (isFinishing || isDestroyed) return@post
-                    if (drivers.isEmpty()) {
-                        Toast.makeText(this@MainActivity, "لا يوجد سائقون معتمدون حالياً", Toast.LENGTH_SHORT).show()
-                        return@post
-                    }
-                    val labels = drivers.map { drv ->
-                        val stateTag = when {
-                            drv.isBusy -> "مشغول"
-                            drv.isOnline -> "متصل"
-                            else -> "غير متصل"
-                        }
-                        "${drv.name} (${drv.vehicleType}) - $stateTag"
-                    }.toTypedArray()
-
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("تعيين سائق للطلب #${order.displayNumber}")
-                        .setItems(labels) { _, which ->
-                            assignDriverToOrder(order, drivers[which])
-                        }
-                        .setNegativeButton("إلغاء", null)
-                        .show()
-                }
-            } catch (t: Throwable) {
-                mainHandler.post {
-                    if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(this@MainActivity, "تعذر جلب السائقين: ${t.message}", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            } finally {
-                try { conn?.disconnect() } catch (_: Throwable) {}
-            }
-        }.start()
-    }
-
-    private fun assignDriverToOrder(order: OrderItem, driver: AssignableDriver) {
-        Thread {
-            var conn: HttpURLConnection? = null
-            try {
-                conn = (URL(assignDriverUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    doOutput = true
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-                }
-                val postData = "api_key=" + URLEncoder.encode(apiKey, "UTF-8") +
-                    "&order_id=" + URLEncoder.encode(order.id, "UTF-8") +
-                    "&driver_id=" + URLEncoder.encode(driver.id.toString(), "UTF-8")
-
-                OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
-                    writer.write(postData)
-                    writer.flush()
-                }
-                val code = conn.responseCode
-                val body = BufferedReader(InputStreamReader(conn.inputStream, "UTF-8")).use { it.readText() }
-                val json = try { JSONObject(body) } catch (_: Throwable) { null }
-                val ok = code in 200..299 && json?.optBoolean("ok", false) == true
-
-                mainHandler.post {
-                    if (isFinishing || isDestroyed) return@post
-                    if (ok) {
-                        val confirmedName = json?.optString("driver_name", "").orEmpty().ifBlank { driver.name }
-                        val confirmedPhone = json?.optString("driver_phone", "").orEmpty().ifBlank { driver.phone }
-                        val confirmedVehicle = json?.optString("vehicle_type", "").orEmpty().ifBlank { driver.vehicleType }
-                        val msg = json?.optString("message", "").orEmpty().ifBlank {
-                            "تم تعيين السائق $confirmedName للطلب #${order.displayNumber}"
-                        }
-                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                        val idx = allOrders.indexOfFirst { it.id == order.id }
-                        if (idx != -1) {
-                            allOrders[idx] = allOrders[idx].copy(
-                                driverName = confirmedName,
-                                driverPhone = confirmedPhone,
-                                vehicleType = confirmedVehicle,
-                                dispatchStatus = "accepted"
-                            )
-                            refreshDisplayedOrders()
-                        }
-                    } else {
-                        val err = json?.optString("error", "").orEmpty().ifBlank { "تعذر تعيين السائق" }
-                        Toast.makeText(this@MainActivity, err, Toast.LENGTH_LONG).show()
-                    }
-                }
-            } catch (t: Throwable) {
-                mainHandler.post {
-                    if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(this@MainActivity, "خطأ أثناء تعيين السائق: ${t.message}", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            } finally {
-                try { conn?.disconnect() } catch (_: Throwable) {}
-            }
-        }.start()
-    }
-
     private fun startContinuousAlarm() {
         try {
             if (isAlarmPlaying && mediaPlayer != null) return
@@ -1251,8 +1253,40 @@ class MainActivity : AppCompatActivity() {
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
 
+                    val existingById = allOrders.associateBy { it.id }
+                    val mergedOrders = parsedOrders.map { srv ->
+                        val prev = existingById[srv.id]
+                        val activeRadius = activeSearchRadiusByOrder[srv.id]
+                        val isSearchingNow = activeSearchRunnables.containsKey(srv.id) &&
+                            srv.driverName.isBlank() &&
+                            OrderStatusHelper.normalize(srv.dispatchStatus) !in setOf("accepted", "picked_up", "delivered", "on_the_way")
+
+                        val resolvedDriverName = srv.driverName.ifBlank { prev?.driverName.orEmpty() }
+                        val resolvedDriverPhone = srv.driverPhone.ifBlank { prev?.driverPhone.orEmpty() }
+                        val resolvedVehicle = srv.vehicleType.ifBlank { prev?.vehicleType.orEmpty() }
+                        val resolvedDriverLat = srv.driverLat.ifBlank { prev?.driverLat.orEmpty() }
+                        val resolvedDriverLng = srv.driverLng.ifBlank { prev?.driverLng.orEmpty() }
+
+                        val hasDriverNow = resolvedDriverName.isNotBlank() ||
+                            OrderStatusHelper.normalize(srv.dispatchStatus) in setOf("accepted", "picked_up", "delivered", "on_the_way")
+
+                        if (hasDriverNow || OrderStatusHelper.isTerminal(srv.status)) {
+                            stopDriverSearchForOrder(srv.id)
+                        }
+
+                        srv.copy(
+                            driverName = resolvedDriverName,
+                            driverPhone = resolvedDriverPhone,
+                            vehicleType = resolvedVehicle,
+                            driverLat = resolvedDriverLat,
+                            driverLng = resolvedDriverLng,
+                            dispatchStatus = if (isSearchingNow) "searching" else srv.dispatchStatus,
+                            searchRadiusKm = activeRadius ?: prev?.searchRadiusKm ?: 1
+                        )
+                    }
+
                     allOrders.clear()
-                    allOrders.addAll(parsedOrders)
+                    allOrders.addAll(mergedOrders)
                     updateTabUiState()
                     refreshDisplayedOrders()
 
@@ -1411,6 +1445,9 @@ class MainActivity : AppCompatActivity() {
 
         if (newStatus == "preparing" || newStatus == "cancelled") {
             stopContinuousAlarm()
+        }
+        if (OrderStatusHelper.isTerminal(newStatus)) {
+            stopDriverSearchForOrder(orderId)
         }
 
         Thread {
