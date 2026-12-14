@@ -116,7 +116,8 @@ class OrdersAdapter(
         if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
             return "https://www.google.com/maps/search/?api=1&query=${order.driverLat.trim()},${order.driverLng.trim()}"
         }
-        if (order.driverName.isNotBlank() || OrderStatusHelper.normalize(order.dispatchStatus) in setOf("accepted", "picked_up", "delivered")) {
+        val disp = OrderStatusHelper.normalize(order.dispatchStatus)
+        if (order.driverName.isNotBlank() || disp in setOf("accepted", "picked_up", "delivered", "on_the_way")) {
             val query = if (order.driverName.isNotBlank()) {
                 Uri.encode("${order.driverName} النجف")
             } else {
@@ -170,6 +171,7 @@ class OrdersAdapter(
         val order = orders[position]
         holder.currentOrder = order
         val normalizedStatus = OrderStatusHelper.normalize(order.status)
+        val normalizedDispatch = OrderStatusHelper.normalize(order.dispatchStatus)
         val mapsUrl = resolveMapsUrl(order)
         val driverTrackUrl = resolveDriverTrackUrl(order)
 
@@ -211,26 +213,35 @@ class OrdersAdapter(
         holder.tvOrderStatusBadge.setPadding(16, 6, 16, 6)
 
         val hasAssignedDriver = order.driverName.isNotBlank() ||
-            OrderStatusHelper.normalize(order.dispatchStatus) in setOf("accepted", "picked_up", "delivered")
+            normalizedDispatch in setOf("accepted", "picked_up", "delivered", "on_the_way")
 
-        val driverInfoText = if (hasAssignedDriver) {
-            val dName = if (order.driverName.isNotBlank()) order.driverName else "سائق"
-            val extra = listOfNotNull(
-                order.vehicleType.takeIf { it.isNotBlank() },
-                order.driverPhone.takeIf { it.isNotBlank() }
-            ).joinToString(" | ")
-            if (extra.isNotBlank()) {
-                "تم تعيين سائق: $dName ($extra)"
-            } else {
-                "تم تعيين سائق: $dName"
+        val dispatchBannerText = when {
+            hasAssignedDriver -> {
+                val dName = if (order.driverName.isNotBlank()) order.driverName else "سائق"
+                val extra = listOfNotNull(
+                    order.vehicleType.takeIf { it.isNotBlank() },
+                    order.driverPhone.takeIf { it.isNotBlank() }
+                ).joinToString(" | ")
+                if (extra.isNotBlank()) {
+                    "تم تعيين سائق: $dName ($extra)"
+                } else {
+                    "تم تعيين سائق: $dName"
+                }
             }
-        } else {
-            ""
+            normalizedDispatch == "searching" -> {
+                val zoneLabel = if (order.searchRadiusKm > 0) "نطاق ${order.searchRadiusKm} كم" else "نطاق 1 كم"
+                if (order.isInsulated == 1) {
+                    "جاري البحث عن سائق ($zoneLabel - توصيل معزول)"
+                } else {
+                    "جاري البحث عن سائق ($zoneLabel)"
+                }
+            }
+            else -> ""
         }
 
-        if (driverInfoText.isNotBlank()) {
+        if (dispatchBannerText.isNotBlank()) {
             holder.tvDriverDispatchStatus.visibility = View.VISIBLE
-            holder.tvDriverDispatchStatus.text = driverInfoText
+            holder.tvDriverDispatchStatus.text = dispatchBannerText
         } else {
             holder.tvDriverDispatchStatus.visibility = View.GONE
             holder.tvDriverDispatchStatus.text = ""
