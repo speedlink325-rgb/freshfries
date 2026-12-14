@@ -294,12 +294,18 @@ class OrdersAdapter(
             holder.btnTrackDriver.setOnClickListener(null)
         }
 
+        val canAssignDriver = !acceptedDriver &&
+            !OrderStatusHelper.isCompleted(normalizedStatus) &&
+            !OrderStatusHelper.isCancelled(normalizedStatus) &&
+            (OrderStatusHelper.isPreparing(normalizedStatus) ||
+                normalizedStatus in setOf("pending", "new", "waiting", "ready", "handed_to_driver"))
+
         when {
             OrderStatusHelper.isPreparing(normalizedStatus) -> {
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
                 holder.btnReady.visibility = View.VISIBLE
-                holder.btnAssignDriver.visibility = View.VISIBLE
+                holder.btnAssignDriver.visibility = if (canAssignDriver) View.VISIBLE else View.GONE
                 holder.btnPrint.visibility = View.VISIBLE
             }
             OrderStatusHelper.isCompleted(normalizedStatus) -> {
@@ -320,7 +326,7 @@ class OrdersAdapter(
                 holder.btnConfirm.visibility = View.VISIBLE
                 holder.btnCancel.visibility = View.VISIBLE
                 holder.btnReady.visibility = View.GONE
-                holder.btnAssignDriver.visibility = View.GONE
+                holder.btnAssignDriver.visibility = if (canAssignDriver) View.VISIBLE else View.GONE
                 holder.btnPrint.visibility = View.GONE
             }
         }
