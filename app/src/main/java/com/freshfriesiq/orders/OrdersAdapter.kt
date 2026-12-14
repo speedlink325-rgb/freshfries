@@ -149,7 +149,7 @@ class OrdersAdapter(
             if (line.isEmpty()) continue
             if (addressLine.isBlank()) {
                 val matchedAddr = addressPrefixes.any { prefix ->
-                    line.startsWith("$prefix:") || line.startsWith("$prefix :") \vert{}\vert{} line.startsWith("$prefix：")
+                    line.startsWith("$prefix:") || line.startsWith("$prefix :") || line.startsWith("$prefix：")
                 }
                 if (matchedAddr) {
                     val value = line.substringAfter(":", "").substringAfter("：", "").trim()
