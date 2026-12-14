@@ -207,8 +207,7 @@ class OrdersAdapter(
                 val dName = if (order.driverName.isNotBlank()) order.driverName else "سائق"
                 "تم تعيين سائق: $dName"
             }
-            order.dispatchStatus.equals("searching", ignoreCase = true) ||
-                OrderStatusHelper.isPreparing(normalizedStatus) -> {
+            order.dispatchStatus.equals("searching", ignoreCase = true) -> {
                 if (order.isInsulated == 1) "جاري البحث عن سائق (توصيل معزول)" else "جاري البحث عن سائق"
             }
             else -> ""
