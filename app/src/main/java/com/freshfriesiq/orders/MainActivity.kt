@@ -278,6 +278,7 @@ class MainActivity : AppCompatActivity() {
 
     private val activeSearchRadiusByOrder = mutableMapOf<String, Int>()
     private val activeSearchRunnables = mutableMapOf<String, Runnable>()
+    private val locallyCompletedIds = mutableSetOf<String>()
 
     private var tvStatus: TextView? = null
     private var btnStopAlarm: Button? = null
@@ -395,7 +396,7 @@ class MainActivity : AppCompatActivity() {
         val initialRadius = 1
         activeSearchRadiusByOrder[order.id] = initialRadius
         updateOrderSearchState(order.id, initialRadius, "searching")
-        Toast.makeText(this, "جاري إرسال الطلب للسائق الأقرب (نطاق 1 كم) بانتظار القبول...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "جاري البحث عن اقرب سائق (نطاق 1 كم)...", Toast.LENGTH_SHORT).show()
 
         dispatchToNearestInZone(order, initialRadius)
 
@@ -870,8 +871,6 @@ class MainActivity : AppCompatActivity() {
                     if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
                         add("موقع السائق: ${order.driverLat}, ${order.driverLng}")
                     }
-                } else if (OrderStatusHelper.normalize(order.dispatchStatus) in setOf("searching", "offered")) {
-                    add("الحالة: جاري البحث عن سائق (نطاق ${order.searchRadiusKm} كم)")
                 }
             }
 
@@ -1256,7 +1255,10 @@ class MainActivity : AppCompatActivity() {
 
                 val parsedOrders = parseOrdersJson(trimmed)
                 val currentPendingIds = parsedOrders
-                    .filter { OrderStatusHelper.normalize(it.status) in setOf("pending", "new", "waiting") }
+                    .filter {
+                        val norm = OrderStatusHelper.normalize(it.status)
+                        it.id !in locallyCompletedIds && norm in setOf("pending", "new", "waiting")
+                    }
                     .map { it.id }
                     .toSet()
 
@@ -1269,6 +1271,14 @@ class MainActivity : AppCompatActivity() {
                     val existingById = allOrders.associateBy { it.id }
                     val mergedOrders = parsedOrders.map { srv ->
                         val prev = existingById[srv.id]
+                        val forceReadyLocally = srv.id in locallyCompletedIds &&
+                            !OrderStatusHelper.isCompleted(srv.status) &&
+                            !OrderStatusHelper.isCancelled(srv.status)
+                        val effectiveStatus = if (forceReadyLocally) "ready" else srv.status
+                        if (OrderStatusHelper.isCompleted(srv.status) || OrderStatusHelper.isCancelled(srv.status)) {
+                            locallyCompletedIds.remove(srv.id)
+                        }
+
                         val srvDispatch = OrderStatusHelper.normalize(srv.dispatchStatus)
                         val activeRadius = activeSearchRadiusByOrder[srv.id]
 
@@ -1276,6 +1286,7 @@ class MainActivity : AppCompatActivity() {
                             (srv.driverName.isNotBlank() && srvDispatch !in setOf("offered", "searching"))
 
                         val isSearchingNow = !acceptedByServer &&
+                            !OrderStatusHelper.isTerminal(effectiveStatus) &&
                             (activeSearchRunnables.containsKey(srv.id) || srvDispatch in setOf("searching", "offered"))
 
                         val resolvedDriverName = if (acceptedByServer) {
@@ -1304,11 +1315,17 @@ class MainActivity : AppCompatActivity() {
                             ""
                         }
 
-                        if (acceptedByServer || OrderStatusHelper.isTerminal(srv.status)) {
+                        if (acceptedByServer || OrderStatusHelper.isTerminal(effectiveStatus)) {
                             stopDriverSearchForOrder(srv.id)
                         }
 
                         srv.copy(
+                            status = effectiveStatus,
+                            completedAt = if (forceReadyLocally && srv.completedAt.isBlank()) {
+                                prev?.completedAt.orEmpty().ifBlank { currentBaghdadTimestamp() }
+                            } else {
+                                srv.completedAt
+                            },
                             driverName = resolvedDriverName,
                             driverPhone = resolvedDriverPhone,
                             vehicleType = resolvedVehicle,
@@ -1490,6 +1507,22 @@ class MainActivity : AppCompatActivity() {
             stopDriverSearchForOrder(orderId)
         }
 
+        val nowStr = currentBaghdadTimestamp()
+        if (newStatus == "ready" || newStatus == "completed") {
+            locallyCompletedIds.add(orderId)
+            knownPendingIds = knownPendingIds - orderId
+            val idx = allOrders.indexOfFirst { it.id == orderId }
+            if (idx != -1) {
+                val current = allOrders[idx]
+                allOrders[idx] = current.copy(
+                    status = "ready",
+                    completedAt = if (current.completedAt.isBlank()) nowStr else current.completedAt
+                )
+                updateTabUiState()
+                refreshDisplayedOrders()
+            }
+        }
+
         Thread {
             var conn: HttpURLConnection? = null
             try {
@@ -1506,7 +1539,6 @@ class MainActivity : AppCompatActivity() {
                     setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
                 }
 
-                val nowStr = currentBaghdadTimestamp()
                 val postData = buildString {
                     append("api_key=").append(URLEncoder.encode(apiKey, "UTF-8"))
                     append("&order_id=").append(URLEncoder.encode(orderId, "UTF-8"))
