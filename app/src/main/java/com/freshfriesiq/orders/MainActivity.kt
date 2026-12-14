@@ -371,6 +371,12 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacksAndMessages(null)
     }
 
+    private fun isOrderAcceptedByDriver(order: OrderItem): Boolean {
+        val disp = OrderStatusHelper.normalize(order.dispatchStatus)
+        return disp in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
+            (order.driverName.isNotBlank() && disp != "offered" && disp != "searching")
+    }
+
     private fun stopDriverSearchForOrder(orderId: String) {
         activeSearchRunnables.remove(orderId)?.let { mainHandler.removeCallbacks(it) }
         activeSearchRadiusByOrder.remove(orderId)
@@ -389,7 +395,7 @@ class MainActivity : AppCompatActivity() {
         val initialRadius = 1
         activeSearchRadiusByOrder[order.id] = initialRadius
         updateOrderSearchState(order.id, initialRadius, "searching")
-        Toast.makeText(this, "جاري إرسال الطلب للأقرب (نطاق 1 كم)...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "جاري إرسال الطلب للسائق الأقرب (نطاق 1 كم) بانتظار القبول...", Toast.LENGTH_SHORT).show()
 
         dispatchToNearestInZone(order.id, initialRadius)
 
@@ -397,9 +403,7 @@ class MainActivity : AppCompatActivity() {
             override fun run() {
                 if (isFinishing || isDestroyed) return
                 val currentOrder = allOrders.find { it.id == order.id } ?: return
-                val hasDriver = currentOrder.driverName.isNotBlank() ||
-                    OrderStatusHelper.normalize(currentOrder.dispatchStatus) in setOf("accepted", "picked_up", "delivered", "on_the_way")
-                if (hasDriver || OrderStatusHelper.isTerminal(currentOrder.status)) {
+                if (isOrderAcceptedByDriver(currentOrder) || OrderStatusHelper.isTerminal(currentOrder.status)) {
                     stopDriverSearchForOrder(order.id)
                     return
                 }
@@ -459,7 +463,11 @@ class MainActivity : AppCompatActivity() {
                 val body = stream?.let { BufferedReader(InputStreamReader(it, "UTF-8")).use { r -> r.readText() } }.orEmpty()
                 val json = try { JSONObject(body.trim()) } catch (_: Throwable) { null }
 
-                if (code in 200..299 && json?.optBoolean("ok", false) == true && json.optBoolean("matched", false)) {
+                val isAccepted = code in 200..299 &&
+                    json?.optBoolean("ok", false) == true &&
+                    json.optBoolean("accepted", false)
+
+                if (isAccepted) {
                     val dName = json.optString("driver_name", "").trim()
                     val dPhone = json.optString("driver_phone", "").trim()
                     val dVehicle = json.optString("vehicle_type", "").trim()
@@ -484,7 +492,7 @@ class MainActivity : AppCompatActivity() {
                         if (dName.isNotBlank()) {
                             Toast.makeText(
                                 this@MainActivity,
-                                "قبل السائق $dName الطلب ضمن نطاق $radiusKm كم",
+                                "قبل السائق $dName الطلب",
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
@@ -573,19 +581,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resolveDriverTrackUrl(order: OrderItem): String {
+        if (!isOrderAcceptedByDriver(order)) return ""
         if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
             return "https://www.google.com/maps/search/?api=1&query=${order.driverLat.trim()},${order.driverLng.trim()}"
         }
-        val disp = OrderStatusHelper.normalize(order.dispatchStatus)
-        if (order.driverName.isNotBlank() || disp in setOf("accepted", "picked_up", "delivered", "on_the_way")) {
-            val query = if (order.driverName.isNotBlank()) {
-                Uri.encode("${order.driverName} النجف")
-            } else {
-                "32.0113690,44.3677650"
-            }
-            return "https://www.google.com/maps/search/?api=1&query=$query"
+        val query = if (order.driverName.isNotBlank()) {
+            Uri.encode("${order.driverName} النجف")
+        } else {
+            "32.0113690,44.3677650"
         }
-        return ""
+        return "https://www.google.com/maps/search/?api=1&query=$query"
     }
 
     private fun openWhatsAppChat(order: OrderItem) {
@@ -845,11 +850,9 @@ class MainActivity : AppCompatActivity() {
 
             val billingLines = buildBillingRows(order).map { (label, valStr) -> "$label: $valStr" }
 
-            val hasAssignedDriver = order.driverName.isNotBlank() ||
-                OrderStatusHelper.normalize(order.dispatchStatus) in setOf("accepted", "picked_up", "delivered", "on_the_way")
-
+            val acceptedDriver = isOrderAcceptedByDriver(order)
             val driverLines = mutableListOf<String>().apply {
-                if (hasAssignedDriver) {
+                if (acceptedDriver) {
                     add("الحالة: تم تعيين سائق")
                     if (order.driverName.isNotBlank()) add("اسم السائق: ${order.driverName}")
                     if (order.driverPhone.isNotBlank()) add("هاتف السائق: ${order.driverPhone}")
@@ -857,7 +860,7 @@ class MainActivity : AppCompatActivity() {
                     if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
                         add("موقع السائق: ${order.driverLat}, ${order.driverLng}")
                     }
-                } else if (OrderStatusHelper.normalize(order.dispatchStatus) == "searching") {
+                } else if (OrderStatusHelper.normalize(order.dispatchStatus) in setOf("searching", "offered")) {
                     add("الحالة: جاري البحث عن سائق (نطاق ${order.searchRadiusKm} كم)")
                 }
             }
@@ -1256,21 +1259,42 @@ class MainActivity : AppCompatActivity() {
                     val existingById = allOrders.associateBy { it.id }
                     val mergedOrders = parsedOrders.map { srv ->
                         val prev = existingById[srv.id]
+                        val srvDispatch = OrderStatusHelper.normalize(srv.dispatchStatus)
                         val activeRadius = activeSearchRadiusByOrder[srv.id]
-                        val isSearchingNow = activeSearchRunnables.containsKey(srv.id) &&
-                            srv.driverName.isBlank() &&
-                            OrderStatusHelper.normalize(srv.dispatchStatus) !in setOf("accepted", "picked_up", "delivered", "on_the_way")
 
-                        val resolvedDriverName = srv.driverName.ifBlank { prev?.driverName.orEmpty() }
-                        val resolvedDriverPhone = srv.driverPhone.ifBlank { prev?.driverPhone.orEmpty() }
-                        val resolvedVehicle = srv.vehicleType.ifBlank { prev?.vehicleType.orEmpty() }
-                        val resolvedDriverLat = srv.driverLat.ifBlank { prev?.driverLat.orEmpty() }
-                        val resolvedDriverLng = srv.driverLng.ifBlank { prev?.driverLng.orEmpty() }
+                        val acceptedByServer = srvDispatch in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
+                            (srv.driverName.isNotBlank() && srvDispatch !in setOf("offered", "searching"))
 
-                        val hasDriverNow = resolvedDriverName.isNotBlank() ||
-                            OrderStatusHelper.normalize(srv.dispatchStatus) in setOf("accepted", "picked_up", "delivered", "on_the_way")
+                        val isSearchingNow = !acceptedByServer &&
+                            (activeSearchRunnables.containsKey(srv.id) || srvDispatch in setOf("searching", "offered"))
 
-                        if (hasDriverNow || OrderStatusHelper.isTerminal(srv.status)) {
+                        val resolvedDriverName = if (acceptedByServer) {
+                            srv.driverName.ifBlank { prev?.driverName.orEmpty() }
+                        } else {
+                            ""
+                        }
+                        val resolvedDriverPhone = if (acceptedByServer) {
+                            srv.driverPhone.ifBlank { prev?.driverPhone.orEmpty() }
+                        } else {
+                            ""
+                        }
+                        val resolvedVehicle = if (acceptedByServer) {
+                            srv.vehicleType.ifBlank { prev?.vehicleType.orEmpty() }
+                        } else {
+                            ""
+                        }
+                        val resolvedDriverLat = if (acceptedByServer) {
+                            srv.driverLat.ifBlank { prev?.driverLat.orEmpty() }
+                        } else {
+                            ""
+                        }
+                        val resolvedDriverLng = if (acceptedByServer) {
+                            srv.driverLng.ifBlank { prev?.driverLng.orEmpty() }
+                        } else {
+                            ""
+                        }
+
+                        if (acceptedByServer || OrderStatusHelper.isTerminal(srv.status)) {
                             stopDriverSearchForOrder(srv.id)
                         }
 
@@ -1280,8 +1304,12 @@ class MainActivity : AppCompatActivity() {
                             vehicleType = resolvedVehicle,
                             driverLat = resolvedDriverLat,
                             driverLng = resolvedDriverLng,
-                            dispatchStatus = if (isSearchingNow) "searching" else srv.dispatchStatus,
-                            searchRadiusKm = activeRadius ?: prev?.searchRadiusKm ?: 1
+                            dispatchStatus = when {
+                                acceptedByServer -> "accepted"
+                                isSearchingNow -> "searching"
+                                else -> srv.dispatchStatus
+                            },
+                            searchRadiusKm = activeRadius ?: srv.searchRadiusKm.coerceAtLeast(1)
                         )
                     }
 
@@ -1384,6 +1412,7 @@ class MainActivity : AppCompatActivity() {
             val driverLat = obj.optString("driver_lat", "").trim()
             val driverLng = obj.optString("driver_lng", "").trim()
             val isInsulated = obj.optInt("is_insulated", 1)
+            val searchRadiusKm = obj.optInt("search_radius_km", 1).coerceIn(1, 15)
 
             val itemsSubtotal = if (obj.has("items_subtotal") && !obj.isNull("items_subtotal")) {
                 OrderBillingHelper.parseAmount(obj.optString("items_subtotal"))
@@ -1432,7 +1461,8 @@ class MainActivity : AppCompatActivity() {
                     couponCode = couponCode,
                     deliveryFee = deliveryFee,
                     finalTotalAmount = finalTotalAmount,
-                    trackingCode = trackingCode
+                    trackingCode = trackingCode,
+                    searchRadiusKm = searchRadiusKm
                 )
             )
         }
