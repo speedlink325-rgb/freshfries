@@ -116,6 +116,14 @@ class OrdersAdapter(
         if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
             return "https://www.google.com/maps/search/?api=1&query=${order.driverLat.trim()},${order.driverLng.trim()}"
         }
+        if (order.driverName.isNotBlank() || OrderStatusHelper.normalize(order.dispatchStatus) in setOf("accepted", "picked_up", "delivered")) {
+            val query = if (order.driverName.isNotBlank()) {
+                Uri.encode("${order.driverName} النجف")
+            } else {
+                "32.0113690,44.3677650"
+            }
+            return "https://www.google.com/maps/search/?api=1&query=$query"
+        }
         return ""
     }
 
@@ -202,20 +210,27 @@ class OrdersAdapter(
         holder.tvOrderStatusBadge.setBackgroundColor(statusInfo.third)
         holder.tvOrderStatusBadge.setPadding(16, 6, 16, 6)
 
-        val dispatchStatusText = when {
-            order.driverName.isNotBlank() || OrderStatusHelper.normalize(order.dispatchStatus) in setOf("accepted", "picked_up", "delivered") -> {
-                val dName = if (order.driverName.isNotBlank()) order.driverName else "سائق"
+        val hasAssignedDriver = order.driverName.isNotBlank() ||
+            OrderStatusHelper.normalize(order.dispatchStatus) in setOf("accepted", "picked_up", "delivered")
+
+        val driverInfoText = if (hasAssignedDriver) {
+            val dName = if (order.driverName.isNotBlank()) order.driverName else "سائق"
+            val extra = listOfNotNull(
+                order.vehicleType.takeIf { it.isNotBlank() },
+                order.driverPhone.takeIf { it.isNotBlank() }
+            ).joinToString(" | ")
+            if (extra.isNotBlank()) {
+                "تم تعيين سائق: $dName ($extra)"
+            } else {
                 "تم تعيين سائق: $dName"
             }
-            order.dispatchStatus.equals("searching", ignoreCase = true) -> {
-                if (order.isInsulated == 1) "جاري البحث عن سائق (توصيل معزول)" else "جاري البحث عن سائق"
-            }
-            else -> ""
+        } else {
+            ""
         }
 
-        if (dispatchStatusText.isNotBlank()) {
+        if (driverInfoText.isNotBlank()) {
             holder.tvDriverDispatchStatus.visibility = View.VISIBLE
-            holder.tvDriverDispatchStatus.text = dispatchStatusText
+            holder.tvDriverDispatchStatus.text = driverInfoText
         } else {
             holder.tvDriverDispatchStatus.visibility = View.GONE
             holder.tvDriverDispatchStatus.text = ""
