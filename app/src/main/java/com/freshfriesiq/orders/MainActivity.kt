@@ -77,6 +77,37 @@ data class OrderItem(
     val trackingCode: String = ""
 )
 
+object OrderStatusHelper {
+    private val activeStatuses = setOf(
+        "pending", "new", "waiting", "accepted", "confirmed", "preparing", "cooking"
+    )
+    private val completedStatuses = setOf(
+        "completed", "done", "delivered", "ready", "handed_to_driver", "out_for_delivery"
+    )
+    private val cancelledStatuses = setOf(
+        "cancelled", "canceled", "rejected", "refused"
+    )
+
+    fun normalize(status: String): String = status.lowercase(Locale.ROOT).trim()
+
+    fun isPreparing(status: String): Boolean =
+        normalize(status) in setOf("accepted", "confirmed", "preparing", "cooking")
+
+    fun isCompleted(status: String): Boolean =
+        normalize(status) in completedStatuses
+
+    fun isCancelled(status: String): Boolean =
+        normalize(status) in cancelledStatuses
+
+    fun isTerminal(status: String): Boolean =
+        isCompleted(status) || isCancelled(status)
+
+    fun isActiveTabOrder(status: String): Boolean {
+        val s = normalize(status)
+        return s !in completedStatuses && s !in cancelledStatuses || s in activeStatuses
+    }
+}
+
 object OrderBillingHelper {
 
     fun parseAmount(raw: String?): Long? {
@@ -299,14 +330,9 @@ class MainActivity : AppCompatActivity() {
         refreshDisplayedOrders()
     }
 
-    private fun isCompletedOrder(status: String): Boolean {
-        val s = status.lowercase().trim()
-        return s == "completed" || s == "done" || s == "delivered" || s == "ready" || s == "handed_to_driver"
-    }
-
     private fun updateTabUiState() {
-        val activeCount = allOrders.count { !isCompletedOrder(it.status) }
-        val completedCount = allOrders.count { isCompletedOrder(it.status) }
+        val activeCount = allOrders.count { !OrderStatusHelper.isCompleted(it.status) && !OrderStatusHelper.isCancelled(it.status) }
+        val completedCount = allOrders.count { OrderStatusHelper.isCompleted(it.status) }
 
         btnTabActive?.text = "الطلبات النشطة ($activeCount)"
         btnTabCompleted?.text = "الطلبات المكتملة ($completedCount)"
@@ -326,8 +352,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshDisplayedOrders() {
         val filtered = when (currentTab) {
-            OrderFilterTab.ACTIVE -> allOrders.filter { !isCompletedOrder(it.status) }
-            OrderFilterTab.COMPLETED -> allOrders.filter { isCompletedOrder(it.status) }
+            OrderFilterTab.ACTIVE -> allOrders.filter { !OrderStatusHelper.isCompleted(it.status) && !OrderStatusHelper.isCancelled(it.status) }
+            OrderFilterTab.COMPLETED -> allOrders.filter { OrderStatusHelper.isCompleted(it.status) }
         }
         displayedOrders.clear()
         displayedOrders.addAll(filtered)
@@ -397,8 +423,7 @@ class MainActivity : AppCompatActivity() {
 
             val encodedMsg = URLEncoder.encode(message, "UTF-8")
             val uri = Uri.parse("https://wa.me/$waPhone?text=$encodedMsg")
-            val intent = Intent(Intent.ACTION_VIEW, uri)
-            startActivity(intent)
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
         } catch (t: Throwable) {
             Toast.makeText(this, "تعذر فتح واتساب: ${t.message}", Toast.LENGTH_SHORT).show()
         }
@@ -413,19 +438,9 @@ class MainActivity : AppCompatActivity() {
 
         val lower = trimmed.lowercase(Locale.ROOT)
         val hiddenPrefixes = listOf(
-            "الحالة",
-            "رابط الموقع",
-            "الموقع",
-            "موقع التوصيل",
-            "الإحداثيات",
-            "الاحداثيات",
-            "ملاحظات",
-            "ملاحظة",
-            "الوقت والتاريخ",
-            "الوقت",
-            "التاريخ",
-            "الأصناف",
-            "الاصناف"
+            "الحالة", "رابط الموقع", "الموقع", "موقع التوصيل",
+            "الإحداثيات", "الاحداثيات", "ملاحظات", "ملاحظة",
+            "الوقت والتاريخ", "الوقت", "التاريخ", "الأصناف", "الاصناف"
         )
         if (hiddenPrefixes.any { prefix ->
                 lower.startsWith("$prefix:") || lower.startsWith("$prefix :") || lower == prefix
@@ -564,12 +579,12 @@ class MainActivity : AppCompatActivity() {
             val billingLines = buildBillingRows(order).map { (label, valStr) -> "$label: $valStr" }
 
             val dispatchLabel = when {
-                order.driverName.isNotBlank() || order.dispatchStatus.lowercase().trim() in setOf("accepted", "picked_up", "delivered") -> {
+                order.driverName.isNotBlank() || OrderStatusHelper.normalize(order.dispatchStatus) in setOf("accepted", "picked_up", "delivered") -> {
                     val dName = if (order.driverName.isNotBlank()) order.driverName else "سائق"
                     "تم تعيين سائق: $dName"
                 }
                 order.dispatchStatus.equals("searching", ignoreCase = true) ||
-                    order.status.lowercase().trim() in setOf("accepted", "confirmed", "preparing") -> {
+                    OrderStatusHelper.isPreparing(order.status) -> {
                     if (order.isInsulated == 1) "جاري البحث عن سائق (توصيل معزول)" else "جاري البحث عن سائق"
                 }
                 else -> ""
@@ -619,27 +634,17 @@ class MainActivity : AppCompatActivity() {
                 .setTitle("طلب رقم #${order.displayNumber}")
                 .setView(scrollView)
 
-            when (order.status.lowercase().trim()) {
-                "accepted", "confirmed", "preparing" -> {
-                    builder.setPositiveButton("طباعة") { _, _ ->
-                        printThermalReceipt(order)
-                    }
-                    builder.setNegativeButton("مكتمل") { _, _ ->
-                        updateOrderStatus(order.id, "ready")
-                    }
+            when {
+                OrderStatusHelper.isPreparing(order.status) -> {
+                    builder.setPositiveButton("طباعة") { _, _ -> printThermalReceipt(order) }
+                    builder.setNegativeButton("مكتمل") { _, _ -> updateOrderStatus(order.id, "ready") }
                 }
-                "ready", "handed_to_driver", "completed", "done" -> {
-                    builder.setPositiveButton("طباعة") { _, _ ->
-                        printThermalReceipt(order)
-                    }
+                OrderStatusHelper.isCompleted(order.status) -> {
+                    builder.setPositiveButton("طباعة") { _, _ -> printThermalReceipt(order) }
                 }
                 else -> {
-                    builder.setPositiveButton("موافقة") { _, _ ->
-                        updateOrderStatus(order.id, "preparing")
-                    }
-                    builder.setNegativeButton("رفض") { _, _ ->
-                        updateOrderStatus(order.id, "cancelled")
-                    }
+                    builder.setPositiveButton("موافقة") { _, _ -> updateOrderStatus(order.id, "preparing") }
+                    builder.setNegativeButton("رفض") { _, _ -> updateOrderStatus(order.id, "cancelled") }
                 }
             }
 
@@ -648,9 +653,7 @@ class MainActivity : AppCompatActivity() {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(driverTrackUrl)))
                 }
             } else if (order.phone.isNotBlank()) {
-                builder.setNeutralButton("واتساب") { _, _ ->
-                    openWhatsAppChat(order)
-                }
+                builder.setNeutralButton("واتساب") { _, _ -> openWhatsAppChat(order) }
             } else if (locUrl.isNotBlank()) {
                 builder.setNeutralButton("فتح الموقع") { _, _ ->
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(locUrl)))
@@ -686,21 +689,11 @@ class MainActivity : AppCompatActivity() {
 
         val lower = normalized.lowercase(Locale.ROOT)
         if (
-            lower.startsWith("كود التتبع") ||
-            lower.startsWith("tracking_code") ||
-            lower.startsWith("tracking code") ||
-            lower.startsWith("الموقع") ||
-            lower.startsWith("موقع التوصيل") ||
-            lower.startsWith("رابط الموقع") ||
-            lower.startsWith("الإحداثيات") ||
-            lower.startsWith("الاحداثيات") ||
-            lower.startsWith("الوقت") ||
-            lower.startsWith("التاريخ") ||
-            lower.startsWith("الوقت والتاريخ") ||
-            lower.startsWith("الأصناف") ||
-            lower.startsWith("الاصناف") ||
-            lower.startsWith("ملاحظات") ||
-            lower.startsWith("ملاحظة")
+            lower.startsWith("كود التتبع") || lower.startsWith("tracking_code") || lower.startsWith("tracking code") ||
+            lower.startsWith("الموقع") || lower.startsWith("موقع التوصيل") || lower.startsWith("رابط الموقع") ||
+            lower.startsWith("الإحداثيات") || lower.startsWith("الاحداثيات") || lower.startsWith("الوقت") ||
+            lower.startsWith("التاريخ") || lower.startsWith("الوقت والتاريخ") || lower.startsWith("الأصناف") ||
+            lower.startsWith("الاصناف") || lower.startsWith("ملاحظات") || lower.startsWith("ملاحظة")
         ) {
             return true
         }
@@ -813,104 +806,27 @@ class MainActivity : AppCompatActivity() {
                 <head>
                     <meta charset="UTF-8">
                     <style>
-                        * {
-                            box-sizing: border-box;
-                            word-wrap: break-word;
-                            overflow-wrap: break-word;
-                        }
-                        @page {
-                            margin: 0;
-                        }
+                        * { box-sizing: border-box; word-wrap: break-word; overflow-wrap: break-word; }
+                        @page { margin: 0; }
                         html, body {
-                            width: 100%;
-                            max-width: 100%;
-                            margin: 0;
-                            padding: 2px 2px 10mm 2px;
-                            font-family: Tahoma, Arial, sans-serif;
-                            font-size: 13.5px;
-                            font-weight: 700;
-                            line-height: 1.5;
-                            color: #000;
+                            width: 100%; max-width: 100%; margin: 0; padding: 2px 2px 10mm 2px;
+                            font-family: Tahoma, Arial, sans-serif; font-size: 13.5px; font-weight: 700;
+                            line-height: 1.5; color: #000;
                         }
-                        .header {
-                            width: 100%;
-                            text-align: center;
-                            padding-bottom: 6px;
-                            margin-bottom: 8px;
-                            border-bottom: 2px solid #000;
-                        }
-                        .brand {
-                            font-size: 16.5px;
-                            font-weight: 900;
-                        }
-                        .order-time {
-                            font-size: 12.5px;
-                            font-weight: 800;
-                            margin-top: 3px;
-                        }
-                        .order-num {
-                            font-size: 14.5px;
-                            font-weight: 900;
-                            margin-top: 2px;
-                        }
-                        .section-box {
-                            width: 100%;
-                            border: 1.5px solid #000;
-                            border-radius: 5px;
-                            padding: 6px;
-                            margin-bottom: 8px;
-                        }
-                        .section-title {
-                            font-size: 14px;
-                            font-weight: 900;
-                            padding-bottom: 4px;
-                            margin-bottom: 5px;
-                            border-bottom: 1.5px dashed #000;
-                        }
-                        .line {
-                            margin-bottom: 3px;
-                            font-size: 13px;
-                        }
-                        .line:last-child {
-                            margin-bottom: 0;
-                        }
-                        .bold {
-                            font-weight: 900;
-                        }
-                        .item-row {
-                            padding: 4px 0;
-                            border-bottom: 1px dashed #444;
-                            font-size: 13.5px;
-                            font-weight: 800;
-                        }
-                        .item-row:last-child {
-                            border-bottom: none;
-                            padding-bottom: 0;
-                        }
-                        .calc-row {
-                            display: flex;
-                            justify-content: space-between;
-                            gap: 6px;
-                            padding: 3px 0;
-                            font-size: 13px;
-                        }
-                        .grand-total {
-                            display: flex;
-                            justify-content: space-between;
-                            gap: 6px;
-                            font-size: 15px;
-                            font-weight: 900;
-                            margin-top: 5px;
-                            padding-top: 5px;
-                            border-top: 2px solid #000;
-                        }
-                        .footer {
-                            width: 100%;
-                            text-align: center;
-                            font-size: 13px;
-                            font-weight: 800;
-                            margin-top: 6px;
-                        }
+                        .header { width: 100%; text-align: center; padding-bottom: 6px; margin-bottom: 8px; border-bottom: 2px solid #000; }
+                        .brand { font-size: 16.5px; font-weight: 900; }
+                        .order-time { font-size: 12.5px; font-weight: 800; margin-top: 3px; }
+                        .order-num { font-size: 14.5px; font-weight: 900; margin-top: 2px; }
+                        .section-box { width: 100%; border: 1.5px solid #000; border-radius: 5px; padding: 6px; margin-bottom: 8px; }
+                        .section-title { font-size: 14px; font-weight: 900; padding-bottom: 4px; margin-bottom: 5px; border-bottom: 1.5px dashed #000; }
+                        .line { margin-bottom: 3px; font-size: 13px; }
+                        .line:last-child { margin-bottom: 0; }
+                        .bold { font-weight: 900; }
+                        .item-row { padding: 4px 0; border-bottom: 1px dashed #444; font-size: 13.5px; font-weight: 800; }
+                        .item-row:last-child { border-bottom: none; padding-bottom: 0; }
+                        .calc-row { display: flex; justify-content: space-between; gap: 6px; padding: 3px 0; font-size: 13px; }
+                        .grand-total { display: flex; justify-content: space-between; gap: 6px; font-size: 15px; font-weight: 900; margin-top: 5px; padding-top: 5px; border-top: 2px solid #000; }
+                        .footer { width: 100%; text-align: center; font-size: 13px; font-weight: 800; margin-top: 6px; }
                     </style>
                 </head>
                 <body>
@@ -919,22 +835,18 @@ class MainActivity : AppCompatActivity() {
                         $orderTimeHtml
                         <div class="order-num">طلب رقم #${escapeHtml(order.displayNumber)}</div>
                     </div>
-
                     <div class="section-box">
                         <div class="section-title">تفاصيل الزبون</div>
                         $customerRowsHtml
                     </div>
-
                     <div class="section-box">
                         <div class="section-title">تفاصيل الطلب</div>
                         ${sections.itemsHtml}
                     </div>
-
                     <div class="section-box">
                         <div class="section-title">الحسابات والتوصيل والخصم</div>
                         $billingRowsHtml
                     </div>
-
                     <div class="footer">شكراً لاختياركم فريش فرايز</div>
                 </body>
                 </html>
@@ -995,16 +907,14 @@ class MainActivity : AppCompatActivity() {
 
                 if (code !in 200..299) {
                     mainHandler.post {
-                        if (!isFinishing && !isDestroyed) {
-                            tvStatus?.text = "خطأ سيرفر ($code)"
-                        }
+                        if (!isFinishing && !isDestroyed) tvStatus?.text = "خطأ سيرفر ($code)"
                     }
                     return@Thread
                 }
 
                 val parsedOrders = parseOrdersJson(bodyStr)
                 val pendingOnlyIds = parsedOrders
-                    .filter { it.status.equals("pending", ignoreCase = true) }
+                    .filter { OrderStatusHelper.normalize(it.status) in setOf("pending", "new", "waiting") }
                     .map { it.id }
                     .toSet()
                 val hasNewOrder = pendingOnlyIds.any { it !in knownPendingIds }
@@ -1025,13 +935,13 @@ class MainActivity : AppCompatActivity() {
                             val resolvedAcceptedAt = when {
                                 serverOrder.acceptedAt.isNotBlank() -> serverOrder.acceptedAt
                                 !prev?.acceptedAt.isNullOrBlank() -> prev!!.acceptedAt
-                                serverOrder.status.lowercase().trim() in setOf("accepted", "confirmed", "preparing", "ready", "handed_to_driver", "completed", "done") -> currentBaghdadTimestamp()
+                                OrderStatusHelper.isPreparing(serverOrder.status) || OrderStatusHelper.isCompleted(serverOrder.status) -> currentBaghdadTimestamp()
                                 else -> ""
                             }
                             val resolvedCompletedAt = when {
                                 serverOrder.completedAt.isNotBlank() -> serverOrder.completedAt
                                 !prev?.completedAt.isNullOrBlank() -> prev!!.completedAt
-                                isCompletedOrder(serverOrder.status) -> currentBaghdadTimestamp()
+                                OrderStatusHelper.isCompleted(serverOrder.status) -> currentBaghdadTimestamp()
                                 else -> ""
                             }
                             serverOrder.copy(
@@ -1041,15 +951,13 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         val serverIds = enrichedServerOrders.map { it.id }.toSet()
-                        val keptLocalActiveOrders = allOrders.filter { local ->
-                            val st = local.status.lowercase().trim()
-                            (st == "accepted" || st == "confirmed" || st == "preparing" || st == "ready" || st == "handed_to_driver" || st == "completed" || st == "done") &&
-                                local.id !in serverIds
+                        val keptLocalOrders = allOrders.filter { local ->
+                            !OrderStatusHelper.isCancelled(local.status) && local.id !in serverIds
                         }
 
                         val mergedList = mutableListOf<OrderItem>()
                         mergedList.addAll(enrichedServerOrders)
-                        for (local in keptLocalActiveOrders) {
+                        for (local in keptLocalOrders) {
                             if (mergedList.none { it.id == local.id }) {
                                 mergedList.add(local)
                             }
@@ -1058,8 +966,8 @@ class MainActivity : AppCompatActivity() {
                         allOrders.clear()
                         allOrders.addAll(mergedList)
 
-                        val activeCount = allOrders.count { !isCompletedOrder(it.status) }
-                        val completedCount = allOrders.count { isCompletedOrder(it.status) }
+                        val activeCount = allOrders.count { !OrderStatusHelper.isCompleted(it.status) && !OrderStatusHelper.isCancelled(it.status) }
+                        val completedCount = allOrders.count { OrderStatusHelper.isCompleted(it.status) }
                         tvStatus?.text = "متصل - معلق: ${pendingOnlyIds.size} | نشط: $activeCount | مكتمل: $completedCount"
 
                         updateTabUiState()
@@ -1071,15 +979,10 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (t: Throwable) {
                 mainHandler.post {
-                    if (!isFinishing && !isDestroyed) {
-                        tvStatus?.text = "تعذر الاتصال بالسيرفر: ${t.message}"
-                    }
+                    if (!isFinishing && !isDestroyed) tvStatus?.text = "تعذر الاتصال بالسيرفر: ${t.message}"
                 }
             } finally {
-                try {
-                    conn?.disconnect()
-                } catch (_: Throwable) {
-                }
+                try { conn?.disconnect() } catch (_: Throwable) {}
                 isFetching = false
             }
         }.start()
@@ -1111,9 +1014,7 @@ class MainActivity : AppCompatActivity() {
         for (k in keys) {
             if (obj.has(k) && !obj.isNull(k)) {
                 val v = obj.opt(k)?.toString()?.trim().orEmpty()
-                if (v.isNotBlank() && !v.equals("null", ignoreCase = true)) {
-                    return v
-                }
+                if (v.isNotBlank() && !v.equals("null", ignoreCase = true)) return v
             }
         }
         return ""
@@ -1330,16 +1231,23 @@ class MainActivity : AppCompatActivity() {
 
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
-                    if (code in 200..299 && bodyText.contains("\"success\":true")) {
+                    val isSuccess = code in 200..299 && try {
+                        val json = JSONObject(bodyText)
+                        json.optBoolean("success", false) || bodyText.contains("\"success\":true")
+                    } catch (_: Throwable) {
+                        bodyText.contains("\"success\":true")
+                    }
+
+                    if (isSuccess) {
                         val serverNotif = try {
                             JSONObject(bodyText).optString("customer_notification", "")
                         } catch (_: Throwable) {
                             ""
                         }
 
-                        val fallbackNotif = when (newStatus) {
-                            "accepted", "preparing" -> "تم الاستلام وجاري التحضير"
-                            "ready" -> "تم تسليم للمندوب"
+                        val fallbackNotif = when {
+                            OrderStatusHelper.isPreparing(newStatus) -> "تم الاستلام وجاري التحضير"
+                            OrderStatusHelper.isCompleted(newStatus) -> "تم تسليم للمندوب"
                             else -> "تم الرفض"
                         }
 
@@ -1354,20 +1262,20 @@ class MainActivity : AppCompatActivity() {
                         val idx = allOrders.indexOfFirst { it.id == orderId }
                         if (idx != -1) {
                             val currentItem = allOrders[idx]
-                            if (newStatus.equals("cancelled", ignoreCase = true)) {
+                            if (OrderStatusHelper.isCancelled(newStatus)) {
                                 allOrders.removeAt(idx)
                             } else {
-                                val nextAcceptedAt = if (newStatus in setOf("accepted", "confirmed", "preparing") && currentItem.acceptedAt.isBlank()) {
+                                val nextAcceptedAt = if (OrderStatusHelper.isPreparing(newStatus) && currentItem.acceptedAt.isBlank()) {
                                     nowStr
                                 } else {
                                     currentItem.acceptedAt
                                 }
-                                val nextCompletedAt = if (isCompletedOrder(newStatus) && currentItem.completedAt.isBlank()) {
+                                val nextCompletedAt = if (OrderStatusHelper.isCompleted(newStatus) && currentItem.completedAt.isBlank()) {
                                     nowStr
                                 } else {
                                     currentItem.completedAt
                                 }
-                                val nextDispatchStatus = if (newStatus in setOf("accepted", "confirmed", "preparing") && currentItem.dispatchStatus.isBlank()) {
+                                val nextDispatchStatus = if (OrderStatusHelper.isPreparing(newStatus) && currentItem.dispatchStatus.isBlank()) {
                                     "searching"
                                 } else {
                                     currentItem.dispatchStatus
@@ -1401,10 +1309,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             } finally {
-                try {
-                    conn?.disconnect()
-                } catch (_: Throwable) {
-                }
+                try { conn?.disconnect() } catch (_: Throwable) {}
             }
         }.start()
     }
