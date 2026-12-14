@@ -141,7 +141,38 @@ object OrderBillingHelper {
         return null
     }
 
+    private fun sumItemsFromJsonIfPresent(details: String): Long? {
+        val trimmed = details.trim()
+        if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) return null
+        return try {
+            val arr = if (trimmed.startsWith("[")) {
+                JSONArray(trimmed)
+            } else {
+                JSONObject(trimmed).optJSONArray("items") ?: return null
+            }
+            var sum = 0L
+            var found = false
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val qty = item.optInt("quantity", 1).coerceAtLeast(1)
+                val unitPrice = item.optDouble("price", 0.0)
+                val lineTotal = if (item.has("total") && !item.isNull("total")) {
+                    item.optDouble("total", unitPrice * qty)
+                } else {
+                    unitPrice * qty
+                }
+                sum += lineTotal.roundToLong()
+                found = true
+            }
+            if (found && sum > 0L) sum else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun sumItemsFromDetails(details: String): Long? {
+        sumItemsFromJsonIfPresent(details)?.let { return it }
+
         var sum = 0L
         var foundAny = false
         for (rawLine in details.lines()) {
@@ -429,6 +460,83 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun formatOrderDetailsForDisplay(rawDetails: String): String {
+        val trimmed = rawDetails.trim()
+        if (trimmed.isEmpty()) return ""
+
+        val jsonArrayStr = when {
+            trimmed.startsWith("[") -> trimmed
+            trimmed.startsWith("{") -> {
+                try {
+                    val obj = JSONObject(trimmed)
+                    obj.optJSONArray("items")?.toString() ?: trimmed
+                } catch (_: Throwable) {
+                    trimmed
+                }
+            }
+            else -> null
+        }
+
+        if (jsonArrayStr != null && jsonArrayStr.trim().startsWith("[")) {
+            try {
+                val arr = JSONArray(jsonArrayStr)
+                val nf = NumberFormat.getNumberInstance(Locale.US)
+                val lines = mutableListOf<String>()
+
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val name = item.optString("name", "عنصر").trim()
+                    val qty = item.optInt("quantity", 1).coerceAtLeast(1)
+                    val unitPrice = item.optDouble("price", 0.0)
+                    val lineTotal = if (item.has("total") && !item.isNull("total")) {
+                        item.optDouble("total", unitPrice * qty)
+                    } else {
+                        unitPrice * qty
+                    }
+
+                    lines.add("• $name × $qty (${nf.format(lineTotal.roundToLong())} د.ع)")
+
+                    val removedArr = item.optJSONArray("removed_components")
+                    if (removedArr != null && removedArr.length() > 0) {
+                        val removedNames = mutableListOf<String>()
+                        for (r in 0 until removedArr.length()) {
+                            val remObj = removedArr.opt(r)
+                            val rName = when (remObj) {
+                                is JSONObject -> remObj.optString("name", "").trim()
+                                else -> remObj?.toString()?.trim().orEmpty()
+                            }
+                            if (rName.isNotEmpty()) removedNames.add(rName)
+                        }
+                        if (removedNames.isNotEmpty()) {
+                            lines.add("   ✗ بدون: ${removedNames.joinToString("، ")}")
+                        }
+                    }
+
+                    val bevObj = item.optJSONObject("selected_beverage")
+                    if (bevObj != null) {
+                        val bevName = bevObj.optString("name", "").trim()
+                        val bevPrice = bevObj.optDouble("price", 0.0).roundToLong()
+                        if (bevName.isNotEmpty()) {
+                            val priceNote = when {
+                                bevPrice > 0L -> " (+${nf.format(bevPrice)} د.ع)"
+                                bevPrice < 0L -> " (${nf.format(bevPrice)} د.ع)"
+                                else -> " (مجاني)"
+                            }
+                            lines.add("   🥤 المشروب: $bevName$priceNote")
+                        }
+                    }
+                }
+
+                if (lines.isNotEmpty()) {
+                    return lines.joinToString("\n")
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
+        return rawDetails
+    }
+
     private fun shouldHideFromOrderDialog(line: String): Boolean {
         val trimmed = line.trim()
         if (trimmed.isEmpty()) return true
@@ -539,11 +647,12 @@ class MainActivity : AppCompatActivity() {
     private fun showOrderDialog(order: OrderItem) {
         if (isFinishing || isDestroyed) return
         try {
-            val sections = splitDetailsIntoSections(order.details)
+            val formattedDetails = formatOrderDetailsForDisplay(order.details)
+            val sections = splitDetailsIntoSections(formattedDetails)
             var orderTimeOnce = order.orderDateTime.trim()
             val cleanedItemLines = mutableListOf<String>()
 
-            for (rawLine in order.details.lines()) {
+            for (rawLine in formattedDetails.lines()) {
                 val line = rawLine.trim()
                 if (line.isEmpty()) continue
                 val lower = line.lowercase(Locale.ROOT)
@@ -711,6 +820,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun splitDetailsIntoSections(rawDetails: String): SplitOrderSections {
+        val formatted = formatOrderDetailsForDisplay(rawDetails)
         val itemsList = mutableListOf<String>()
         val billingLines = mutableListOf<Pair<String, String>>()
         val extraCustomerLines = mutableListOf<String>()
@@ -722,7 +832,7 @@ class MainActivity : AppCompatActivity() {
         )
         val customerKeywords = listOf("عنوان", "العنوان", "منطقة", "المنطقة", "شارع", "الشارع")
 
-        for (rawLine in rawDetails.lines()) {
+        for (rawLine in formatted.lines()) {
             val line = rawLine.trim()
             if (shouldRemoveFromReceipt(line)) continue
 
