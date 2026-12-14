@@ -260,9 +260,19 @@ object OrderBillingHelper {
 
 class MainActivity : AppCompatActivity() {
 
+    private data class AssignableDriver(
+        val id: Int,
+        val name: String,
+        val phone: String,
+        val vehicleType: String,
+        val isOnline: Boolean,
+        val isBusy: Boolean
+    )
+
     private val baseUrl = "https://freshfriesiq.com"
     private val ordersEndpoint = "/home/api_get_pending_orders.php"
     private val updateOrderEndpoint = "/home/api_update_order.php"
+    private val assignDriverEndpoint = "/home/api_assign_driver.php"
     private val apiKey = "speedlink147"
     private val pollIntervalMs = 5000L
 
@@ -321,6 +331,7 @@ class MainActivity : AppCompatActivity() {
                 onConfirmClick = { order -> updateOrderStatus(order.id, "preparing") },
                 onReadyClick = { order -> updateOrderStatus(order.id, "ready") },
                 onCancelClick = { order -> updateOrderStatus(order.id, "cancelled") },
+                onAssignDriverClick = { order -> showAssignDriverDialog(order) },
                 onPrintClick = { order -> printThermalReceipt(order) }
             )
             adapter = ordersAdapter
@@ -995,6 +1006,195 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showAssignDriverDialog(order: OrderItem) {
+        if (isFinishing || isDestroyed) return
+        Thread {
+            var conn: HttpURLConnection? = null
+            try {
+                val cleanBase = baseUrl.trimEnd('/')
+                val cleanPath = if (assignDriverEndpoint.startsWith("/")) assignDriverEndpoint else "/$assignDriverEndpoint"
+                val urlStr = "$cleanBase$cleanPath?mode=list_drivers&api_key=$apiKey"
+                conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                }
+                val code = conn.responseCode
+                val body = BufferedReader(InputStreamReader(conn.inputStream, "UTF-8")).use { it.readText() }
+                val drivers = mutableListOf<AssignableDriver>()
+                if (code in 200..299) {
+                    val root = JSONObject(body)
+                    val arr = root.optJSONArray("drivers") ?: JSONArray()
+                    for (i in 0 until arr.length()) {
+                        val d = arr.optJSONObject(i) ?: continue
+                        drivers.add(
+                            AssignableDriver(
+                                id = d.optInt("id", 0),
+                                name = d.optString("driver_name", "سائق"),
+                                phone = d.optString("driver_phone", ""),
+                                vehicleType = d.optString("vehicle_type", ""),
+                                isOnline = d.optInt("is_online", 0) == 1,
+                                isBusy = d.optInt("is_busy", 0) == 1
+                            )
+                        )
+                    }
+                }
+                mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
+                    if (drivers.isEmpty()) {
+                        Toast.makeText(this@MainActivity, "لا يوجد سائقون معتمدون حالياً", Toast.LENGTH_SHORT).show()
+                        return@post
+                    }
+                    val labels = drivers.map { drv ->
+                        val stateTag = when {
+                            drv.isBusy -> "مشغول"
+                            drv.isOnline -> "متصل"
+                            else -> "غير متصل"
+                        }
+                        "${drv.name} (${drv.vehicleType}) - $stateTag"
+                    }.toTypedArray()
+
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("تعيين سائق للطلب #${order.displayNumber}")
+                        .setItems(labels) { _, which ->
+                            assignDriverToOrder(order, drivers[which])
+                        }
+                        .setNegativeButton("إلغاء", null)
+                        .show()
+                }
+            } catch (t: Throwable) {
+                mainHandler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this@MainActivity, "تعذر جلب السائقين: ${t.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } finally {
+                try { conn?.disconnect() } catch (_: Throwable) {}
+            }
+        }.start()
+    }
+
+    private fun assignDriverToOrder(order: OrderItem, driver: AssignableDriver) {
+        Thread {
+            var conn: HttpURLConnection? = null
+            try {
+                val cleanBase = baseUrl.trimEnd('/')
+                val cleanPath = if (assignDriverEndpoint.startsWith("/")) assignDriverEndpoint else "/$assignDriverEndpoint"
+                val urlStr = "$cleanBase$cleanPath"
+                conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                }
+                val postData = "api_key=" + URLEncoder.encode(apiKey, "UTF-8") +
+                    "&order_id=" + URLEncoder.encode(order.id, "UTF-8") +
+                    "&driver_id=" + URLEncoder.encode(driver.id.toString(), "UTF-8")
+
+                OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
+                    writer.write(postData)
+                    writer.flush()
+                }
+                val code = conn.responseCode
+                val body = BufferedReader(InputStreamReader(conn.inputStream, "UTF-8")).use { it.readText() }
+                val json = try { JSONObject(body) } catch (_: Throwable) { null }
+                val ok = code in 200..299 && json?.optBoolean("ok", false) == true
+
+                mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
+                    if (ok) {
+                        val msg = json?.optString("message", "").orEmpty().ifBlank {
+                            "تم تعيين السائق ${driver.name} للطلب #${order.displayNumber}"
+                        }
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                        val idx = allOrders.indexOfFirst { it.id == order.id }
+                        if (idx != -1) {
+                            allOrders[idx] = allOrders[idx].copy(
+                                driverName = driver.name,
+                                driverPhone = driver.phone,
+                                vehicleType = driver.vehicleType,
+                                dispatchStatus = "accepted"
+                            )
+                            refreshDisplayedOrders()
+                        }
+                    } else {
+                        val err = json?.optString("error", "").orEmpty().ifBlank { "تعذر تعيين السائق" }
+                        Toast.makeText(this@MainActivity, err, Toast.LENGTH_LONG).show()
+                    }
+                }
+            } catch (t: Throwable) {
+                mainHandler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this@MainActivity, "خطأ أثناء تعيين السائق: ${t.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } finally {
+                try { conn?.disconnect() } catch (_: Throwable) {}
+            }
+        }.start()
+    }
+
+    private fun startContinuousAlarm() {
+        try {
+            if (isAlarmPlaying && mediaPlayer != null) return
+
+            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                setDataSource(this@MainActivity, alarmUri)
+                isLooping = true
+                prepare()
+                start()
+            }
+
+            mediaPlayer = mp
+            isAlarmPlaying = true
+            btnStopAlarm?.visibility = View.VISIBLE
+        } catch (_: Throwable) {
+            try {
+                val fallbackUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                val mp = MediaPlayer().apply {
+                    @Suppress("DEPRECATION")
+                    setAudioStreamType(AudioManager.STREAM_ALARM)
+                    setDataSource(this@MainActivity, fallbackUri)
+                    isLooping = true
+                    prepare()
+                    start()
+                }
+                mediaPlayer = mp
+                isAlarmPlaying = true
+                btnStopAlarm?.visibility = View.VISIBLE
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun stopContinuousAlarm() {
+        try {
+            mediaPlayer?.let { mp ->
+                if (mp.isPlaying) {
+                    mp.stop()
+                }
+                mp.reset()
+                mp.release()
+            }
+        } catch (_: Throwable) {
+        } finally {
+            mediaPlayer = null
+            isAlarmPlaying = false
+            btnStopAlarm?.visibility = View.GONE
+        }
+    }
+
     private fun fetchPendingOrders() {
         if (isFetching) return
         isFetching = true
@@ -1004,211 +1204,172 @@ class MainActivity : AppCompatActivity() {
             try {
                 val cleanBase = baseUrl.trimEnd('/')
                 val cleanPath = if (ordersEndpoint.startsWith("/")) ordersEndpoint else "/$ordersEndpoint"
-                val fullUrl = "$cleanBase$cleanPath?api_key=$apiKey"
+                val urlString = "$cleanBase$cleanPath?api_key=$apiKey"
 
-                val url = URL(fullUrl)
+                val url = URL(urlString)
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
-                    connectTimeout = 10000
-                    readTimeout = 10000
-                    instanceFollowRedirects = true
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("Accept", "application/json")
                 }
 
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val bodyStr = if (stream != null) {
-                    BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
-                } else {
-                    ""
-                }
+                val responseCode = conn.responseCode
+                val stream = if (responseCode in 200..299) conn.inputStream else conn.errorStream
+                val rawBody = stream?.let { s ->
+                    BufferedReader(InputStreamReader(s, "UTF-8")).use { it.readText() }
+                } ?: ""
 
-                if (code !in 200..299) {
+                if (responseCode !in 200..299) {
                     mainHandler.post {
-                        if (!isFinishing && !isDestroyed) tvStatus?.text = "خطأ سيرفر ($code)"
+                        if (!isFinishing && !isDestroyed) {
+                            tvStatus?.text = "خطأ HTTP $responseCode من السيرفر"
+                        }
                     }
                     return@Thread
                 }
 
-                val parsedOrders = parseOrdersJson(bodyStr)
-                val pendingOnlyIds = parsedOrders
+                val trimmed = rawBody.trim()
+                if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed) {
+                            tvStatus?.text = "استجابة غير متوقعة من السيرفر"
+                        }
+                    }
+                    return@Thread
+                }
+
+                val parsedOrders = parseOrdersJson(trimmed)
+                val currentPendingIds = parsedOrders
                     .filter { OrderStatusHelper.normalize(it.status) in setOf("pending", "new", "waiting") }
                     .map { it.id }
                     .toSet()
-                val hasNewOrder = pendingOnlyIds.any { it !in knownPendingIds }
-                knownPendingIds = pendingOnlyIds
+
+                val hasBrandNewPending = currentPendingIds.any { it !in knownPendingIds }
+                knownPendingIds = currentPendingIds
 
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
-                    try {
-                        if (hasNewOrder && pendingOnlyIds.isNotEmpty()) {
-                            startContinuousAlarm()
-                        } else if (pendingOnlyIds.isEmpty()) {
-                            stopContinuousAlarm()
-                        }
 
-                        val existingById = allOrders.associateBy { it.id }
-                        val enrichedServerOrders = parsedOrders.map { serverOrder ->
-                            val prev = existingById[serverOrder.id]
-                            val resolvedAcceptedAt = when {
-                                serverOrder.acceptedAt.isNotBlank() -> serverOrder.acceptedAt
-                                !prev?.acceptedAt.isNullOrBlank() -> prev!!.acceptedAt
-                                OrderStatusHelper.isPreparing(serverOrder.status) || OrderStatusHelper.isCompleted(serverOrder.status) -> currentBaghdadTimestamp()
-                                else -> ""
-                            }
-                            val resolvedCompletedAt = when {
-                                serverOrder.completedAt.isNotBlank() -> serverOrder.completedAt
-                                !prev?.completedAt.isNullOrBlank() -> prev!!.completedAt
-                                OrderStatusHelper.isCompleted(serverOrder.status) -> currentBaghdadTimestamp()
-                                else -> ""
-                            }
-                            serverOrder.copy(
-                                acceptedAt = resolvedAcceptedAt,
-                                completedAt = resolvedCompletedAt
-                            )
-                        }
+                    allOrders.clear()
+                    allOrders.addAll(parsedOrders)
+                    updateTabUiState()
+                    refreshDisplayedOrders()
 
-                        val serverIds = enrichedServerOrders.map { it.id }.toSet()
-                        val keptLocalOrders = allOrders.filter { local ->
-                            !OrderStatusHelper.isCancelled(local.status) && local.id !in serverIds
-                        }
-
-                        val mergedList = mutableListOf<OrderItem>()
-                        mergedList.addAll(enrichedServerOrders)
-                        for (local in keptLocalOrders) {
-                            if (mergedList.none { it.id == local.id }) {
-                                mergedList.add(local)
-                            }
-                        }
-
-                        allOrders.clear()
-                        allOrders.addAll(mergedList)
-
-                        val activeCount = allOrders.count { !OrderStatusHelper.isCompleted(it.status) && !OrderStatusHelper.isCancelled(it.status) }
-                        val completedCount = allOrders.count { OrderStatusHelper.isCompleted(it.status) }
-                        tvStatus?.text = "متصل - معلق: ${pendingOnlyIds.size} | نشط: $activeCount | مكتمل: $completedCount"
-
-                        updateTabUiState()
-                        refreshDisplayedOrders()
-                    } catch (t: Throwable) {
+                    if (hasBrandNewPending) {
+                        startContinuousAlarm()
+                    } else if (currentPendingIds.isEmpty() && isAlarmPlaying) {
                         stopContinuousAlarm()
-                        tvStatus?.text = "خطأ عرض البيانات: ${t.message}"
                     }
+
+                    val activeCount = allOrders.count { !OrderStatusHelper.isCompleted(it.status) && !OrderStatusHelper.isCancelled(it.status) }
+                    val completedCount = allOrders.count { OrderStatusHelper.isCompleted(it.status) }
+                    tvStatus?.text = "متصل | نشطة: $activeCount | مكتملة: $completedCount (${currentBaghdadTimestamp()})"
                 }
             } catch (t: Throwable) {
                 mainHandler.post {
-                    if (!isFinishing && !isDestroyed) tvStatus?.text = "تعذر الاتصال بالسيرفر: ${t.message}"
+                    if (!isFinishing && !isDestroyed) {
+                        tvStatus?.text = "تعذر الاتصال بالسيرفر: ${t.message}"
+                    }
                 }
             } finally {
-                try { conn?.disconnect() } catch (_: Throwable) {}
+                try {
+                    conn?.disconnect()
+                } catch (_: Throwable) {
+                }
                 isFetching = false
             }
         }.start()
     }
 
-    private fun extractDateTimeFromDetails(rawDetails: String): Pair<String, String> {
-        if (rawDetails.isBlank()) return "" to ""
-        val lines = rawDetails.lines()
-        var foundDateTime = ""
-        val remainingLines = mutableListOf<String>()
-
-        for (line in lines) {
-            val trimmedLine = line.trim()
-            if (foundDateTime.isBlank() && (trimmedLine.startsWith("الوقت:") || trimmedLine.startsWith("التاريخ:") || trimmedLine.startsWith("الوقت والتاريخ:"))) {
-                foundDateTime = trimmedLine
-                    .removePrefix("الوقت والتاريخ:")
-                    .removePrefix("الوقت:")
-                    .removePrefix("التاريخ:")
-                    .trim()
-            } else {
-                remainingLines.add(line)
-            }
-        }
-
-        return foundDateTime to remainingLines.joinToString("\n").trim()
-    }
-
-    private fun cleanOptString(obj: JSONObject, keys: List<String>): String {
-        for (k in keys) {
-            if (obj.has(k) && !obj.isNull(k)) {
-                val v = obj.opt(k)?.toString()?.trim().orEmpty()
-                if (v.isNotBlank() && !v.equals("null", ignoreCase = true)) return v
-            }
-        }
-        return ""
-    }
-
-    private fun cleanOptLong(obj: JSONObject, keys: List<String>): Long? {
-        for (k in keys) {
-            if (obj.has(k) && !obj.isNull(k)) {
-                val raw = obj.opt(k)?.toString()?.trim()
-                val parsed = OrderBillingHelper.parseAmount(raw)
-                if (parsed != null) return parsed
-            }
-        }
-        return null
-    }
-
-    private fun parseOrdersJson(jsonText: String): List<OrderItem> {
+    private fun parseOrdersJson(jsonStr: String): List<OrderItem> {
         val result = mutableListOf<OrderItem>()
-        if (jsonText.isBlank()) return result
 
-        val trimmed = jsonText.trim()
-        val array: JSONArray = if (trimmed.startsWith("[")) {
-            JSONArray(trimmed)
+        val array: JSONArray = if (jsonStr.startsWith("[")) {
+            JSONArray(jsonStr)
         } else {
-            val rootObj = JSONObject(trimmed)
+            val root = JSONObject(jsonStr)
             when {
-                rootObj.has("orders") && rootObj.optJSONArray("orders") != null -> rootObj.getJSONArray("orders")
-                rootObj.has("data") && rootObj.optJSONArray("data") != null -> rootObj.getJSONArray("data")
+                root.has("orders") && root.get("orders") is JSONArray -> root.getJSONArray("orders")
+                root.has("data") && root.get("data") is JSONArray -> root.getJSONArray("data")
                 else -> JSONArray()
             }
         }
 
         for (i in 0 until array.length()) {
-            val itemObj = array.optJSONObject(i) ?: continue
-            val id = itemObj.opt("id")?.toString() ?: "${i + 1}"
-            val rawDisplay = itemObj.opt("display_number")?.toString()
-                ?: itemObj.opt("order_id")?.toString()
-                ?: id
-            val displayNumber = if (rawDisplay.isBlank() || rawDisplay == "0" || rawDisplay.equals("null", ignoreCase = true)) {
-                id
-            } else {
-                rawDisplay
-            }
-            val customerName = itemObj.opt("customer_name")?.toString()
-                ?: itemObj.opt("name")?.toString()
-                ?: "زبون"
-            val phone = itemObj.opt("phone")?.toString().orEmpty()
-            val total = itemObj.opt("total")?.toString() ?: "0"
-            val rawDetails = itemObj.opt("details")?.toString()
-                ?: itemObj.opt("items")?.toString()
-                ?: ""
-            val status = itemObj.opt("status")?.toString() ?: "pending"
+            val obj = array.optJSONObject(i) ?: continue
 
-            val jsonDateTime = cleanOptString(itemObj, listOf("created_at", "order_time", "datetime", "time", "date"))
-            val acceptedAt = cleanOptString(itemObj, listOf("accepted_at", "preparing_at", "started_at"))
-            val completedAt = cleanOptString(itemObj, listOf("completed_at", "delivered_at", "ready_at", "updated_at"))
-            val latitude = cleanOptString(itemObj, listOf("latitude", "lat"))
-            val longitude = cleanOptString(itemObj, listOf("longitude", "lng", "lon"))
-            val locationUrl = cleanOptString(itemObj, listOf("location_url", "maps_url", "google_maps_url", "map_url"))
-            val dispatchStatus = cleanOptString(itemObj, listOf("dispatch_status"))
-            val driverName = cleanOptString(itemObj, listOf("driver_name"))
-            val driverPhone = cleanOptString(itemObj, listOf("driver_phone"))
-            val vehicleType = cleanOptString(itemObj, listOf("vehicle_type"))
-            val driverLat = cleanOptString(itemObj, listOf("driver_lat"))
-            val driverLng = cleanOptString(itemObj, listOf("driver_lng"))
-            val isInsulated = itemObj.optInt("is_insulated", 1)
+            val id = obj.optString("id", obj.optString("order_id", i.toString())).trim()
+            val displayNumber = obj.optString(
+                "order_number",
+                obj.optString("display_number", obj.optString("code", id))
+            ).trim().ifEmpty { id }
 
-            val itemsSubtotal = cleanOptLong(itemObj, listOf("items_subtotal", "subtotal", "raw_total", "items_total"))
-            val couponDiscount = cleanOptLong(itemObj, listOf("coupon_discount", "discount", "discount_amount"))
-            val couponCode = cleanOptString(itemObj, listOf("coupon_code", "coupon"))
-            val deliveryFee = cleanOptLong(itemObj, listOf("delivery_fee", "shipping_fee"))
-            val finalTotalAmount = cleanOptLong(itemObj, listOf("final_total", "grand_total", "total_amount"))
-            val trackingCode = cleanOptString(itemObj, listOf("tracking_code"))
+            val customerName = obj.optString(
+                "customer_name",
+                obj.optString("name", obj.optString("client_name", "زبون"))
+            ).trim().ifEmpty { "زبون" }
 
-            val (extractedDt, cleanedDetails) = extractDateTimeFromDetails(rawDetails)
-            val finalDateTime = if (jsonDateTime.isNotBlank()) jsonDateTime else extractedDt
-            val finalDetails = if (jsonDateTime.isNotBlank()) rawDetails else cleanedDetails
+            val phone = obj.optString(
+                "phone",
+                obj.optString("customer_phone", obj.optString("mobile", ""))
+            ).trim()
+
+            val total = obj.optString(
+                "total",
+                obj.optString("total_price", obj.optString("amount", "0"))
+            ).trim()
+
+            val rawDetails = when {
+                obj.has("details") && !obj.isNull("details") -> obj.optString("details", "")
+                obj.has("items_summary") && !obj.isNull("items_summary") -> obj.optString("items_summary", "")
+                obj.has("items") && !obj.isNull("items") -> obj.opt("items").toString()
+                obj.has("order_details") && !obj.isNull("order_details") -> obj.optString("order_details", "")
+                else -> ""
+            }.trim()
+
+            val status = obj.optString("status", obj.optString("order_status", "pending")).trim()
+            val orderDateTime = obj.optString(
+                "created_at",
+                obj.optString("order_time", obj.optString("date_time", obj.optString("time", "")))
+            ).trim()
+            val acceptedAt = obj.optString("accepted_at", obj.optString("preparing_at", "")).trim()
+            val completedAt = obj.optString("completed_at", obj.optString("delivered_at", obj.optString("ready_at", ""))).trim()
+
+            val latitude = obj.optString("latitude", obj.optString("lat", "")).trim()
+            val longitude = obj.optString("longitude", obj.optString("lng", obj.optString("lon", ""))).trim()
+            val locationUrl = obj.optString(
+                "location_url",
+                obj.optString("map_url", obj.optString("google_maps_url", obj.optString("maps_url", "")))
+            ).trim()
+
+            val dispatchStatus = obj.optString("dispatch_status", "").trim()
+            val driverName = obj.optString("driver_name", "").trim()
+            val driverPhone = obj.optString("driver_phone", "").trim()
+            val vehicleType = obj.optString("vehicle_type", "").trim()
+            val driverLat = obj.optString("driver_lat", "").trim()
+            val driverLng = obj.optString("driver_lng", "").trim()
+            val isInsulated = obj.optInt("is_insulated", 1)
+
+            val itemsSubtotal = if (obj.has("items_subtotal") && !obj.isNull("items_subtotal")) {
+                OrderBillingHelper.parseAmount(obj.optString("items_subtotal"))
+            } else null
+
+            val couponDiscount = if (obj.has("coupon_discount") && !obj.isNull("coupon_discount")) {
+                OrderBillingHelper.parseAmount(obj.optString("coupon_discount"))
+            } else null
+
+            val couponCode = obj.optString("coupon_code", "").trim()
+
+            val deliveryFee = if (obj.has("delivery_fee") && !obj.isNull("delivery_fee")) {
+                OrderBillingHelper.parseAmount(obj.optString("delivery_fee"))
+            } else null
+
+            val finalTotalAmount = if (obj.has("final_total") && !obj.isNull("final_total")) {
+                OrderBillingHelper.parseAmount(obj.optString("final_total"))
+            } else null
+
+            val trackingCode = obj.optString("tracking_code", "").trim()
 
             result.add(
                 OrderItem(
@@ -1217,9 +1378,9 @@ class MainActivity : AppCompatActivity() {
                     customerName = customerName,
                     phone = phone,
                     total = total,
-                    details = finalDetails,
+                    details = rawDetails,
                     status = status,
-                    orderDateTime = finalDateTime,
+                    orderDateTime = orderDateTime,
                     acceptedAt = acceptedAt,
                     completedAt = completedAt,
                     latitude = latitude,
@@ -1241,204 +1402,111 @@ class MainActivity : AppCompatActivity() {
                 )
             )
         }
+
         return result
     }
 
-    private fun boostAlarmVolume() {
-        try {
-            val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVol, 0)
-        } catch (_: Throwable) {
-        }
-    }
-
-    private fun startContinuousAlarm() {
-        if (isFinishing || isDestroyed) return
-        boostAlarmVolume()
-        if (isAlarmPlaying) {
-            btnStopAlarm?.visibility = View.VISIBLE
-            return
-        }
-        try {
-            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-
-            if (alarmUri == null) {
-                Toast.makeText(this, "طلب جديد وصل", Toast.LENGTH_SHORT).show()
-                return
-            }
-
-            val player = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                setDataSource(this@MainActivity, alarmUri)
-                setVolume(1.0f, 1.0f)
-                isLooping = true
-                setOnErrorListener { _, _, _ ->
-                    stopContinuousAlarm()
-                    true
-                }
-                prepare()
-                start()
-            }
-
-            mediaPlayer = player
-            isAlarmPlaying = true
-            btnStopAlarm?.visibility = View.VISIBLE
-        } catch (_: Throwable) {
-            stopContinuousAlarm()
-            Toast.makeText(this, "طلب جديد وصل", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun stopContinuousAlarm() {
-        try {
-            mediaPlayer?.let {
-                if (it.isPlaying) it.stop()
-                it.release()
-            }
-        } catch (_: Throwable) {
-        } finally {
-            mediaPlayer = null
-            isAlarmPlaying = false
-            if (!isFinishing && !isDestroyed) {
-                btnStopAlarm?.visibility = View.GONE
-            }
-        }
-    }
-
     private fun updateOrderStatus(orderId: String, newStatus: String) {
+        if (orderId.isBlank()) return
+
+        if (newStatus == "preparing" || newStatus == "cancelled") {
+            stopContinuousAlarm()
+        }
+
         Thread {
             var conn: HttpURLConnection? = null
             try {
                 val cleanBase = baseUrl.trimEnd('/')
                 val cleanPath = if (updateOrderEndpoint.startsWith("/")) updateOrderEndpoint else "/$updateOrderEndpoint"
-                val url = URL("$cleanBase$cleanPath")
+                val urlString = "$cleanBase$cleanPath"
 
+                val url = URL(urlString)
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     doOutput = true
-                    connectTimeout = 10000
-                    readTimeout = 10000
+                    connectTimeout = 8000
+                    readTimeout = 8000
                     setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
                 }
 
-                val postData = "api_key=" + URLEncoder.encode(apiKey, "UTF-8") +
-                    "&order_id=" + URLEncoder.encode(orderId, "UTF-8") +
-                    "&status=" + URLEncoder.encode(newStatus, "UTF-8")
+                val nowStr = currentBaghdadTimestamp()
+                val postData = buildString {
+                    append("api_key=").append(URLEncoder.encode(apiKey, "UTF-8"))
+                    append("&order_id=").append(URLEncoder.encode(orderId, "UTF-8"))
+                    append("&status=").append(URLEncoder.encode(newStatus, "UTF-8"))
+                    if (newStatus == "preparing") {
+                        append("&accepted_at=").append(URLEncoder.encode(nowStr, "UTF-8"))
+                    } else if (newStatus == "ready" || newStatus == "completed") {
+                        append("&completed_at=").append(URLEncoder.encode(nowStr, "UTF-8"))
+                    }
+                }
 
                 OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
                     writer.write(postData)
                     writer.flush()
                 }
 
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val bodyText = if (stream != null) {
-                    BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
-                } else {
-                    ""
+                val responseCode = conn.responseCode
+                val stream = if (responseCode in 200..299) conn.inputStream else conn.errorStream
+                val rawBody = stream?.let { s ->
+                    BufferedReader(InputStreamReader(s, "UTF-8")).use { it.readText() }
+                } ?: ""
+
+                val jsonObj = try {
+                    JSONObject(rawBody.trim())
+                } catch (_: Throwable) {
+                    null
                 }
+
+                val isSuccess = responseCode in 200..299 && (jsonObj?.optBoolean("ok", false) == true ||
+                    jsonObj?.optBoolean("success", false) == true ||
+                    rawBody.contains("\"ok\":true", ignoreCase = true) ||
+                    rawBody.contains("\"success\":true", ignoreCase = true))
 
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
-                    val parsedJson = try {
-                        JSONObject(bodyText)
-                    } catch (_: Throwable) {
-                        null
-                    }
-
-                    val isSuccess = code in 200..299 && (
-                        parsedJson?.optBoolean("success", false) == true ||
-                            bodyText.contains("\"success\":true")
-                        )
 
                     if (isSuccess) {
-                        val serverNotif = parsedJson?.optString("customer_notification", "").orEmpty()
-
-                        val fallbackNotif = when {
-                            OrderStatusHelper.isPreparing(newStatus) -> "تم الاستلام وجاري التحضير"
-                            OrderStatusHelper.isCompleted(newStatus) -> "تم تسليم للمندوب"
-                            else -> "تم الرفض"
+                        val label = when (newStatus) {
+                            "preparing" -> "تمت الموافقة على الطلب وجاري التحضير"
+                            "ready" -> "تم تسليم الطلب للمندوب"
+                            "cancelled" -> "تم رفض الطلب"
+                            else -> "تم تحديث حالة الطلب"
                         }
+                        Toast.makeText(this@MainActivity, label, Toast.LENGTH_SHORT).show()
 
-                        val finalNotif = if (serverNotif.isNotBlank()) serverNotif else fallbackNotif
-                        Toast.makeText(
-                            this@MainActivity,
-                            "إشعار الزبون: $finalNotif",
-                            Toast.LENGTH_SHORT
-                        ).show()
-
-                        val nowStr = currentBaghdadTimestamp()
                         val idx = allOrders.indexOfFirst { it.id == orderId }
                         if (idx != -1) {
-                            val currentItem = allOrders[idx]
-                            if (OrderStatusHelper.isCancelled(newStatus)) {
-                                allOrders.removeAt(idx)
-                            } else {
-                                val nextAcceptedAt = if (OrderStatusHelper.isPreparing(newStatus) && currentItem.acceptedAt.isBlank()) {
-                                    nowStr
-                                } else {
-                                    currentItem.acceptedAt
-                                }
-                                val nextCompletedAt = if (OrderStatusHelper.isCompleted(newStatus) && currentItem.completedAt.isBlank()) {
-                                    nowStr
-                                } else {
-                                    currentItem.completedAt
-                                }
-                                val nextDispatchStatus = if (OrderStatusHelper.isPreparing(newStatus) && currentItem.dispatchStatus.isBlank()) {
-                                    "searching"
-                                } else {
-                                    currentItem.dispatchStatus
-                                }
-                                allOrders[idx] = currentItem.copy(
-                                    status = newStatus,
-                                    acceptedAt = nextAcceptedAt,
-                                    completedAt = nextCompletedAt,
-                                    dispatchStatus = nextDispatchStatus
-                                )
-                            }
+                            val current = allOrders[idx]
+                            allOrders[idx] = current.copy(
+                                status = newStatus,
+                                acceptedAt = if (newStatus == "preparing" && current.acceptedAt.isBlank()) nowStr else current.acceptedAt,
+                                completedAt = if ((newStatus == "ready" || newStatus == "completed") && current.completedAt.isBlank()) nowStr else current.completedAt
+                            )
                             updateTabUiState()
                             refreshDisplayedOrders()
                         }
+
+                        fetchPendingOrders()
                     } else {
-                        val serverMsg = parsedJson?.optString("message", "")
-                            ?.takeIf { it.isNotBlank() }
-                            ?: parsedJson?.optString("error", "")
-                                ?.takeIf { it.isNotBlank() }
-                            ?: ""
-                        val errorDisplay = if (serverMsg.isNotBlank()) {
-                            "تعذر تحديث حالة الطلب: $serverMsg"
-                        } else if (code !in 200..299) {
-                            "تعذر تحديث حالة الطلب (HTTP $code)"
-                        } else {
-                            "تعذر تحديث حالة الطلب"
-                        }
-                        Toast.makeText(
-                            this@MainActivity,
-                            errorDisplay,
-                            Toast.LENGTH_LONG
-                        ).show()
+                        val serverError = jsonObj?.optString("error", "")
+                            ?.ifBlank { jsonObj.optString("message", "") }
+                            ?.ifBlank { rawBody.take(120) }
+                            ?: "فشل تحديث الطلب"
+                        Toast.makeText(this@MainActivity, "تعذر التحديث: $serverError", Toast.LENGTH_LONG).show()
                     }
                 }
             } catch (t: Throwable) {
                 mainHandler.post {
                     if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(
-                            this@MainActivity,
-                            "خطأ أثناء التحديث: ${t.message}",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        Toast.makeText(this@MainActivity, "خطأ في الاتصال: ${t.message}", Toast.LENGTH_LONG).show()
                     }
                 }
             } finally {
-                try { conn?.disconnect() } catch (_: Throwable) {}
+                try {
+                    conn?.disconnect()
+                } catch (_: Throwable) {
+                }
             }
         }.start()
     }
