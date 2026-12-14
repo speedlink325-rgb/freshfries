@@ -272,8 +272,8 @@ class MainActivity : AppCompatActivity() {
     private val baseUrl = "https://freshfriesiq.com"
     private val ordersEndpoint = "/home/api_get_pending_orders.php"
     private val updateOrderEndpoint = "/home/api_update_order.php"
-    private val assignDriverEndpoint = "/home/api_assign_driver.php"
-    private val apiKey = "speedlink147"
+    private val assignDriverUrl = "https://tawsila-iq.com/api_assign_driver.php"
+    private val apiKey = "speedlink147147"
     private val pollIntervalMs = 5000L
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -710,8 +710,7 @@ class MainActivity : AppCompatActivity() {
                     val dName = if (order.driverName.isNotBlank()) order.driverName else "سائق"
                     "تم تعيين سائق: $dName"
                 }
-                order.dispatchStatus.equals("searching", ignoreCase = true) ||
-                    OrderStatusHelper.isPreparing(order.status) -> {
+                order.dispatchStatus.equals("searching", ignoreCase = true) -> {
                     if (order.isInsulated == 1) "جاري البحث عن سائق (توصيل معزول)" else "جاري البحث عن سائق"
                 }
                 else -> ""
@@ -1011,9 +1010,7 @@ class MainActivity : AppCompatActivity() {
         Thread {
             var conn: HttpURLConnection? = null
             try {
-                val cleanBase = baseUrl.trimEnd('/')
-                val cleanPath = if (assignDriverEndpoint.startsWith("/")) assignDriverEndpoint else "/$assignDriverEndpoint"
-                val urlStr = "$cleanBase$cleanPath?mode=list_drivers&api_key=$apiKey"
+                val urlStr = "$assignDriverUrl?mode=list_drivers&api_key=" + URLEncoder.encode(apiKey, "UTF-8")
                 conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 8000
@@ -1078,10 +1075,7 @@ class MainActivity : AppCompatActivity() {
         Thread {
             var conn: HttpURLConnection? = null
             try {
-                val cleanBase = baseUrl.trimEnd('/')
-                val cleanPath = if (assignDriverEndpoint.startsWith("/")) assignDriverEndpoint else "/$assignDriverEndpoint"
-                val urlStr = "$cleanBase$cleanPath"
-                conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                conn = (URL(assignDriverUrl).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     doOutput = true
                     connectTimeout = 8000
