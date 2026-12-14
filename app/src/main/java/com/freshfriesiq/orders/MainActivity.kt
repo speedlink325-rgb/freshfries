@@ -397,7 +397,7 @@ class MainActivity : AppCompatActivity() {
         updateOrderSearchState(order.id, initialRadius, "searching")
         Toast.makeText(this, "جاري إرسال الطلب للسائق الأقرب (نطاق 1 كم) بانتظار القبول...", Toast.LENGTH_SHORT).show()
 
-        dispatchToNearestInZone(order.id, initialRadius)
+        dispatchToNearestInZone(order, initialRadius)
 
         val expandRunnable = object : Runnable {
             override fun run() {
@@ -413,7 +413,7 @@ class MainActivity : AppCompatActivity() {
                     val nextRadius = prevRadius + 1
                     activeSearchRadiusByOrder[order.id] = nextRadius
                     updateOrderSearchState(order.id, nextRadius, "searching")
-                    dispatchToNearestInZone(order.id, nextRadius)
+                    dispatchToNearestInZone(currentOrder, nextRadius)
                     mainHandler.postDelayed(this, zoneExpandIntervalMs)
                 } else {
                     stopDriverSearchForOrder(order.id)
@@ -436,7 +436,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun dispatchToNearestInZone(orderId: String, radiusKm: Int) {
+    private fun dispatchToNearestInZone(order: OrderItem, radiusKm: Int) {
         Thread {
             var conn: HttpURLConnection? = null
             try {
@@ -448,10 +448,20 @@ class MainActivity : AppCompatActivity() {
                     setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
                 }
 
-                val postData = "api_key=" + URLEncoder.encode(apiKey, "UTF-8") +
-                    "&mode=" + URLEncoder.encode("search_zone", "UTF-8") +
-                    "&order_id=" + URLEncoder.encode(orderId, "UTF-8") +
-                    "&radius_km=" + URLEncoder.encode(radiusKm.toString(), "UTF-8")
+                val billing = OrderBillingHelper.computeBilling(order)
+                val postData = buildString {
+                    append("api_key=").append(URLEncoder.encode(apiKey, "UTF-8"))
+                    append("&mode=").append(URLEncoder.encode("search_zone", "UTF-8"))
+                    append("&order_id=").append(URLEncoder.encode(order.id, "UTF-8"))
+                    append("&order_ref=").append(URLEncoder.encode(order.displayNumber, "UTF-8"))
+                    append("&customer_name=").append(URLEncoder.encode(order.customerName, "UTF-8"))
+                    append("&customer_phone=").append(URLEncoder.encode(order.phone, "UTF-8"))
+                    if (order.latitude.isNotBlank()) append("&customer_lat=").append(URLEncoder.encode(order.latitude, "UTF-8"))
+                    if (order.longitude.isNotBlank()) append("&customer_lng=").append(URLEncoder.encode(order.longitude, "UTF-8"))
+                    append("&order_amount=").append(URLEncoder.encode(billing.itemsSubtotal.toString(), "UTF-8"))
+                    append("&delivery_fee=").append(URLEncoder.encode(billing.deliveryFee.toString(), "UTF-8"))
+                    append("&radius_km=").append(URLEncoder.encode(radiusKm.toString(), "UTF-8"))
+                }
 
                 OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
                     writer.write(postData)
@@ -476,8 +486,8 @@ class MainActivity : AppCompatActivity() {
 
                     mainHandler.post {
                         if (isFinishing || isDestroyed) return@post
-                        stopDriverSearchForOrder(orderId)
-                        val idx = allOrders.indexOfFirst { it.id == orderId }
+                        stopDriverSearchForOrder(order.id)
+                        val idx = allOrders.indexOfFirst { it.id == order.id }
                         if (idx != -1) {
                             allOrders[idx] = allOrders[idx].copy(
                                 driverName = if (dName.isNotBlank()) dName else allOrders[idx].driverName,
