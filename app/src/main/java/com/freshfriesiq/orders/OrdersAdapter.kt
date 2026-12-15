@@ -320,7 +320,7 @@ class OrdersAdapter(
             isPickedUpStatus || normalizedStatus == "ready" -> {
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
-                holder.btnReady.visibility = if (normalizedStatus == "ready" && !isPickedUpStatus) View.GONE else View.GONE
+                holder.btnReady.visibility = View.GONE
                 holder.btnAssignDriver.visibility = if (canAssignDriver) View.VISIBLE else View.GONE
                 holder.btnPrint.visibility = View.VISIBLE
             }
