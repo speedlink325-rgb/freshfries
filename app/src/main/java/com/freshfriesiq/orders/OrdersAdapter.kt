@@ -114,7 +114,10 @@ class OrdersAdapter(
 
     private fun isDriverAccepted(order: OrderItem): Boolean {
         val disp = OrderStatusHelper.normalize(order.dispatchStatus)
+        val st = OrderStatusHelper.normalize(order.status)
         return disp in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
+            OrderStatusHelper.isPickedUpOrDelivery(st) ||
+            OrderStatusHelper.isCompleted(st) ||
             (order.driverName.isNotBlank() && disp != "offered" && disp != "searching")
     }
 
@@ -177,30 +180,32 @@ class OrdersAdapter(
         val normalizedDispatch = OrderStatusHelper.normalize(order.dispatchStatus)
         val mapsUrl = resolveMapsUrl(order)
         val driverTrackUrl = resolveDriverTrackUrl(order)
+        val isPickedUpStatus = OrderStatusHelper.isPickedUpOrDelivery(normalizedStatus) ||
+            normalizedDispatch in setOf("picked_up", "handed_to_driver", "out_for_delivery", "on_the_way")
 
         holder.tvOrderHeader.textSize = 18.5f
         holder.tvOrderHeader.text = "طلب #${order.displayNumber} -${order.customerName}"
 
         val statusInfo = when {
-            OrderStatusHelper.isPreparing(normalizedStatus) -> Triple(
-                "تم قبول طلبك وجاري التحضير",
-                Color.parseColor("#1E3A8A"),
-                Color.parseColor("#DBEAFE")
+            OrderStatusHelper.isCompleted(normalizedStatus) || normalizedDispatch == "delivered" -> Triple(
+                "مكتمل",
+                Color.parseColor("#166534"),
+                Color.parseColor("#DCFCE7")
+            )
+            isPickedUpStatus -> Triple(
+                "تم الاستلام وفي طريقه للزبون",
+                Color.parseColor("#0369A1"),
+                Color.parseColor("#E0F2FE")
             )
             normalizedStatus == "ready" -> Triple(
                 "انتظار استلام السائق طلبك",
                 Color.parseColor("#7A4F01"),
                 Color.parseColor("#FEF3C7")
             )
-            normalizedStatus in setOf("picked_up", "handed_to_driver", "out_for_delivery", "on_the_way") -> Triple(
-                "تم الاستلام وفي طريقه اليك",
-                Color.parseColor("#0369A1"),
-                Color.parseColor("#E0F2FE")
-            )
-            OrderStatusHelper.isCompleted(normalizedStatus) -> Triple(
-                "مكتمل",
-                Color.parseColor("#166534"),
-                Color.parseColor("#DCFCE7")
+            OrderStatusHelper.isPreparing(normalizedStatus) -> Triple(
+                "تم قبول طلبك وجاري التحضير",
+                Color.parseColor("#1E3A8A"),
+                Color.parseColor("#DBEAFE")
             )
             OrderStatusHelper.isCancelled(normalizedStatus) -> Triple(
                 "تم الرفض",
@@ -302,28 +307,28 @@ class OrdersAdapter(
             !OrderStatusHelper.isCompleted(normalizedStatus) &&
             !OrderStatusHelper.isCancelled(normalizedStatus) &&
             (OrderStatusHelper.isPreparing(normalizedStatus) ||
-                normalizedStatus in setOf("pending", "new", "waiting", "ready", "handed_to_driver"))
+                normalizedStatus in setOf("pending", "new", "waiting", "ready"))
 
         when {
+            OrderStatusHelper.isCompleted(normalizedStatus) || normalizedDispatch == "delivered" -> {
+                holder.btnConfirm.visibility = View.GONE
+                holder.btnCancel.visibility = View.GONE
+                holder.btnReady.visibility = View.GONE
+                holder.btnAssignDriver.visibility = View.GONE
+                holder.btnPrint.visibility = View.VISIBLE
+            }
+            isPickedUpStatus || normalizedStatus == "ready" -> {
+                holder.btnConfirm.visibility = View.GONE
+                holder.btnCancel.visibility = View.GONE
+                holder.btnReady.visibility = if (normalizedStatus == "ready" && !isPickedUpStatus) View.GONE else View.GONE
+                holder.btnAssignDriver.visibility = if (canAssignDriver) View.VISIBLE else View.GONE
+                holder.btnPrint.visibility = View.VISIBLE
+            }
             OrderStatusHelper.isPreparing(normalizedStatus) -> {
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
                 holder.btnReady.visibility = View.VISIBLE
                 holder.btnAssignDriver.visibility = if (canAssignDriver) View.VISIBLE else View.GONE
-                holder.btnPrint.visibility = View.VISIBLE
-            }
-            normalizedStatus == "ready" -> {
-                holder.btnConfirm.visibility = View.GONE
-                holder.btnCancel.visibility = View.GONE
-                holder.btnReady.visibility = View.GONE
-                holder.btnAssignDriver.visibility = if (canAssignDriver) View.VISIBLE else View.GONE
-                holder.btnPrint.visibility = View.VISIBLE
-            }
-            OrderStatusHelper.isCompleted(normalizedStatus) -> {
-                holder.btnConfirm.visibility = View.GONE
-                holder.btnCancel.visibility = View.GONE
-                holder.btnReady.visibility = View.GONE
-                holder.btnAssignDriver.visibility = View.GONE
                 holder.btnPrint.visibility = View.VISIBLE
             }
             OrderStatusHelper.isCancelled(normalizedStatus) -> {
