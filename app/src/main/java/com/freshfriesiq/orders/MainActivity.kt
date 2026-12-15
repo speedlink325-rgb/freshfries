@@ -1702,6 +1702,3 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 }
-```[cite: 10]
-
-هل تريد كوداً كاملاً لأي ملف آخر مثل `OrdersAdapter.kt` أو `api_get_pending_orders.php` أيضاً؟
