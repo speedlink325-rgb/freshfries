@@ -112,6 +112,13 @@ class OrdersAdapter(
         return ""
     }
 
+    private fun isPickedUpState(order: OrderItem): Boolean {
+        val disp = OrderStatusHelper.normalize(order.dispatchStatus)
+        val st = OrderStatusHelper.normalize(order.status)
+        return OrderStatusHelper.isPickedUpOrDelivery(st) ||
+            disp in setOf("picked_up", "handed_to_driver", "out_for_delivery", "on_the_way")
+    }
+
     private fun isDriverAccepted(order: OrderItem): Boolean {
         val disp = OrderStatusHelper.normalize(order.dispatchStatus)
         val st = OrderStatusHelper.normalize(order.status)
@@ -180,8 +187,7 @@ class OrdersAdapter(
         val normalizedDispatch = OrderStatusHelper.normalize(order.dispatchStatus)
         val mapsUrl = resolveMapsUrl(order)
         val driverTrackUrl = resolveDriverTrackUrl(order)
-        val isPickedUpStatus = OrderStatusHelper.isPickedUpOrDelivery(normalizedStatus) ||
-            normalizedDispatch in setOf("picked_up", "handed_to_driver", "out_for_delivery", "on_the_way")
+        val isPickedUpStatus = isPickedUpState(order)
 
         holder.tvOrderHeader.textSize = 18.5f
         holder.tvOrderHeader.text = "طلب #${order.displayNumber} -${order.customerName}"
@@ -228,6 +234,7 @@ class OrdersAdapter(
         val acceptedDriver = isDriverAccepted(order)
         val isSearchingDriver = !acceptedDriver &&
             !OrderStatusHelper.isTerminal(normalizedStatus) &&
+            !isPickedUpStatus &&
             normalizedDispatch in setOf("searching", "offered")
 
         if (acceptedDriver) {
@@ -306,6 +313,7 @@ class OrdersAdapter(
         val canAssignDriver = !acceptedDriver &&
             !OrderStatusHelper.isCompleted(normalizedStatus) &&
             !OrderStatusHelper.isCancelled(normalizedStatus) &&
+            !isPickedUpStatus &&
             (OrderStatusHelper.isPreparing(normalizedStatus) ||
                 normalizedStatus in setOf("pending", "new", "waiting", "ready"))
 
