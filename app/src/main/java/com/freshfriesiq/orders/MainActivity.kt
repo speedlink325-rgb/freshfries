@@ -80,10 +80,11 @@ data class OrderItem(
 
 object OrderStatusHelper {
     private val activeStatuses = setOf(
-        "pending", "new", "waiting", "accepted", "confirmed", "preparing", "cooking"
+        "pending", "new", "waiting", "accepted", "confirmed", "preparing", "cooking",
+        "ready", "picked_up", "handed_to_driver", "out_for_delivery", "on_the_way"
     )
     private val completedStatuses = setOf(
-        "completed", "done", "delivered", "ready", "handed_to_driver", "out_for_delivery"
+        "completed", "done", "delivered"
     )
     private val cancelledStatuses = setOf(
         "cancelled", "canceled", "rejected", "refused"
@@ -503,7 +504,7 @@ class MainActivity : AppCompatActivity() {
                         if (dName.isNotBlank()) {
                             Toast.makeText(
                                 this@MainActivity,
-                                "قبل السائق $dName الطلب",
+                                "تم تعيين سائق: $dName",
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
@@ -907,7 +908,7 @@ class MainActivity : AppCompatActivity() {
             when {
                 OrderStatusHelper.isPreparing(order.status) -> {
                     builder.setPositiveButton("طباعة") { _, _ -> printThermalReceipt(order) }
-                    builder.setNegativeButton("مكتمل") { _, _ -> updateOrderStatus(order.id, "ready") }
+                    builder.setNegativeButton("جاهز") { _, _ -> updateOrderStatus(order.id, "ready") }
                 }
                 OrderStatusHelper.isCompleted(order.status) -> {
                     builder.setPositiveButton("طباعة") { _, _ -> printThermalReceipt(order) }
@@ -1271,13 +1272,10 @@ class MainActivity : AppCompatActivity() {
                     val existingById = allOrders.associateBy { it.id }
                     val mergedOrders = parsedOrders.map { srv ->
                         val prev = existingById[srv.id]
-                        val forceReadyLocally = srv.id in locallyCompletedIds &&
-                            !OrderStatusHelper.isCompleted(srv.status) &&
-                            !OrderStatusHelper.isCancelled(srv.status)
-                        val effectiveStatus = if (forceReadyLocally) "ready" else srv.status
                         if (OrderStatusHelper.isCompleted(srv.status) || OrderStatusHelper.isCancelled(srv.status)) {
                             locallyCompletedIds.remove(srv.id)
                         }
+                        val effectiveStatus = srv.status
 
                         val srvDispatch = OrderStatusHelper.normalize(srv.dispatchStatus)
                         val activeRadius = activeSearchRadiusByOrder[srv.id]
@@ -1321,11 +1319,6 @@ class MainActivity : AppCompatActivity() {
 
                         srv.copy(
                             status = effectiveStatus,
-                            completedAt = if (forceReadyLocally && srv.completedAt.isBlank()) {
-                                prev?.completedAt.orEmpty().ifBlank { currentBaghdadTimestamp() }
-                            } else {
-                                srv.completedAt
-                            },
                             driverName = resolvedDriverName,
                             driverPhone = resolvedDriverPhone,
                             vehicleType = resolvedVehicle,
@@ -1508,14 +1501,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         val nowStr = currentBaghdadTimestamp()
-        if (newStatus == "ready" || newStatus == "completed") {
+        if (newStatus == "completed") {
             locallyCompletedIds.add(orderId)
             knownPendingIds = knownPendingIds - orderId
             val idx = allOrders.indexOfFirst { it.id == orderId }
             if (idx != -1) {
                 val current = allOrders[idx]
                 allOrders[idx] = current.copy(
-                    status = "ready",
+                    status = "completed",
                     completedAt = if (current.completedAt.isBlank()) nowStr else current.completedAt
                 )
                 updateTabUiState()
@@ -1545,7 +1538,7 @@ class MainActivity : AppCompatActivity() {
                     append("&status=").append(URLEncoder.encode(newStatus, "UTF-8"))
                     if (newStatus == "preparing") {
                         append("&accepted_at=").append(URLEncoder.encode(nowStr, "UTF-8"))
-                    } else if (newStatus == "ready" || newStatus == "completed") {
+                    } else if (newStatus == "completed") {
                         append("&completed_at=").append(URLEncoder.encode(nowStr, "UTF-8"))
                     }
                 }
@@ -1579,9 +1572,10 @@ class MainActivity : AppCompatActivity() {
 
                     if (isSuccess) {
                         val label = when (newStatus) {
-                            "preparing" -> "تمت الموافقة على الطلب وجاري التحضير"
-                            "ready" -> "تم تسليم الطلب للمندوب"
-                            "cancelled" -> "تم رفض الطلب"
+                            "preparing" -> "تم قبول طلبك وجاري التحضير"
+                            "ready" -> "انتظار استلام السائق طلبك"
+                            "completed", "delivered" -> "مكتمل"
+                            "cancelled" -> "تم الرفض"
                             else -> "تم تحديث حالة الطلب"
                         }
                         Toast.makeText(this@MainActivity, label, Toast.LENGTH_SHORT).show()
@@ -1592,7 +1586,7 @@ class MainActivity : AppCompatActivity() {
                             allOrders[idx] = current.copy(
                                 status = newStatus,
                                 acceptedAt = if (newStatus == "preparing" && current.acceptedAt.isBlank()) nowStr else current.acceptedAt,
-                                completedAt = if ((newStatus == "ready" || newStatus == "completed") && current.completedAt.isBlank()) nowStr else current.completedAt
+                                completedAt = if ((newStatus == "completed" || newStatus == "delivered") && current.completedAt.isBlank()) nowStr else current.completedAt
                             )
                             updateTabUiState()
                             refreshDisplayedOrders()
@@ -1609,7 +1603,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (t: Throwable) {
                 mainHandler.post {
-                    if (!isFinishing && !isDestroyed) {
+                    if (!isFinishing || isDestroyed) {
                         Toast.makeText(this@MainActivity, "خطأ في الاتصال: ${t.message}", Toast.LENGTH_LONG).show()
                     }
                 }
