@@ -382,7 +382,8 @@ class MainActivity : AppCompatActivity() {
         val disp = OrderStatusHelper.normalize(order.dispatchStatus)
         val st = OrderStatusHelper.normalize(order.status)
         return disp in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
-            st in setOf("picked_up", "on_the_way", "handed_to_driver", "out_for_delivery", "delivered", "completed") ||
+            OrderStatusHelper.isPickedUpOrDelivery(st) ||
+            OrderStatusHelper.isCompleted(st) ||
             (order.driverName.isNotBlank() && disp != "offered" && disp != "searching")
     }
 
