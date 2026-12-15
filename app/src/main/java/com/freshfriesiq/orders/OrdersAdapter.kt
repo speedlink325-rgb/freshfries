@@ -312,6 +312,13 @@ class OrdersAdapter(
                 holder.btnAssignDriver.visibility = if (canAssignDriver) View.VISIBLE else View.GONE
                 holder.btnPrint.visibility = View.VISIBLE
             }
+            normalizedStatus == "ready" -> {
+                holder.btnConfirm.visibility = View.GONE
+                holder.btnCancel.visibility = View.GONE
+                holder.btnReady.visibility = View.GONE
+                holder.btnAssignDriver.visibility = if (canAssignDriver) View.VISIBLE else View.GONE
+                holder.btnPrint.visibility = View.VISIBLE
+            }
             OrderStatusHelper.isCompleted(normalizedStatus) -> {
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
