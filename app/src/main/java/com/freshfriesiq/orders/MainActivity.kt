@@ -281,6 +281,7 @@ class MainActivity : AppCompatActivity() {
     private val activeSearchRadiusByOrder = mutableMapOf<String, Int>()
     private val activeSearchRunnables = mutableMapOf<String, Runnable>()
     private val locallyCompletedIds = mutableSetOf<String>()
+    private val recentStatusOverrides = mutableMapOf<String, Pair<String, Long>>()
 
     private var tvStatus: TextView? = null
     private var btnStopAlarm: Button? = null
@@ -1294,13 +1295,26 @@ class MainActivity : AppCompatActivity() {
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
 
+                    val nowMs = System.currentTimeMillis()
                     val existingById = allOrders.associateBy { it.id }
                     val mergedOrders = parsedOrders.map { srv ->
                         val prev = existingById[srv.id]
                         if (OrderStatusHelper.isCompleted(srv.status) || OrderStatusHelper.isCancelled(srv.status)) {
                             locallyCompletedIds.remove(srv.id)
                         }
-                        val effectiveStatus = srv.status
+
+                        val overrideEntry = recentStatusOverrides[srv.id]
+                        val effectiveStatus = if (overrideEntry != null && overrideEntry.second > nowMs) {
+                            if (OrderStatusHelper.normalize(srv.status) == OrderStatusHelper.normalize(overrideEntry.first)) {
+                                recentStatusOverrides.remove(srv.id)
+                                srv.status
+                            } else {
+                                overrideEntry.first
+                            }
+                        } else {
+                            recentStatusOverrides.remove(srv.id)
+                            srv.status
+                        }
 
                         val srvDispatch = OrderStatusHelper.normalize(srv.dispatchStatus)
                         val activeRadius = activeSearchRadiusByOrder[srv.id]
@@ -1308,37 +1322,43 @@ class MainActivity : AppCompatActivity() {
                         val acceptedByServer = srvDispatch in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
                             (srv.driverName.isNotBlank() && srvDispatch !in setOf("offered", "searching"))
 
-                        val isSearchingNow = !acceptedByServer &&
+                        val acceptedPreviously = prev != null &&
+                            isOrderAcceptedByDriver(prev) &&
+                            !OrderStatusHelper.isTerminal(effectiveStatus)
+
+                        val finalAccepted = acceptedByServer || acceptedPreviously
+
+                        val isSearchingNow = !finalAccepted &&
                             !OrderStatusHelper.isTerminal(effectiveStatus) &&
                             (activeSearchRunnables.containsKey(srv.id) || srvDispatch in setOf("searching", "offered"))
 
-                        val resolvedDriverName = if (acceptedByServer) {
+                        val resolvedDriverName = if (finalAccepted) {
                             srv.driverName.ifBlank { prev?.driverName.orEmpty() }
                         } else {
                             ""
                         }
-                        val resolvedDriverPhone = if (acceptedByServer) {
+                        val resolvedDriverPhone = if (finalAccepted) {
                             srv.driverPhone.ifBlank { prev?.driverPhone.orEmpty() }
                         } else {
                             ""
                         }
-                        val resolvedVehicle = if (acceptedByServer) {
+                        val resolvedVehicle = if (finalAccepted) {
                             srv.vehicleType.ifBlank { prev?.vehicleType.orEmpty() }
                         } else {
                             ""
                         }
-                        val resolvedDriverLat = if (acceptedByServer) {
+                        val resolvedDriverLat = if (finalAccepted) {
                             srv.driverLat.ifBlank { prev?.driverLat.orEmpty() }
                         } else {
                             ""
                         }
-                        val resolvedDriverLng = if (acceptedByServer) {
+                        val resolvedDriverLng = if (finalAccepted) {
                             srv.driverLng.ifBlank { prev?.driverLng.orEmpty() }
                         } else {
                             ""
                         }
 
-                        if (acceptedByServer || OrderStatusHelper.isTerminal(effectiveStatus)) {
+                        if (finalAccepted || OrderStatusHelper.isTerminal(effectiveStatus)) {
                             stopDriverSearchForOrder(srv.id)
                         }
 
@@ -1350,7 +1370,7 @@ class MainActivity : AppCompatActivity() {
                             driverLat = resolvedDriverLat,
                             driverLng = resolvedDriverLng,
                             dispatchStatus = when {
-                                acceptedByServer -> "accepted"
+                                finalAccepted -> "accepted"
                                 isSearchingNow -> "searching"
                                 else -> srv.dispatchStatus
                             },
@@ -1526,19 +1546,24 @@ class MainActivity : AppCompatActivity() {
         }
 
         val nowStr = currentBaghdadTimestamp()
-        if (newStatus == "completed") {
+        val nowMs = System.currentTimeMillis()
+        recentStatusOverrides[orderId] = newStatus to (nowMs + 12_000L)
+
+        if (newStatus == "completed" || newStatus == "delivered") {
             locallyCompletedIds.add(orderId)
             knownPendingIds = knownPendingIds - orderId
-            val idx = allOrders.indexOfFirst { it.id == orderId }
-            if (idx != -1) {
-                val current = allOrders[idx]
-                allOrders[idx] = current.copy(
-                    status = "completed",
-                    completedAt = if (current.completedAt.isBlank()) nowStr else current.completedAt
-                )
-                updateTabUiState()
-                refreshDisplayedOrders()
-            }
+        }
+
+        val immediateIdx = allOrders.indexOfFirst { it.id == orderId }
+        if (immediateIdx != -1) {
+            val current = allOrders[immediateIdx]
+            allOrders[immediateIdx] = current.copy(
+                status = newStatus,
+                acceptedAt = if (newStatus == "preparing" && current.acceptedAt.isBlank()) nowStr else current.acceptedAt,
+                completedAt = if ((newStatus == "completed" || newStatus == "delivered") && current.completedAt.isBlank()) nowStr else current.completedAt
+            )
+            updateTabUiState()
+            refreshDisplayedOrders()
         }
 
         Thread {
@@ -1563,7 +1588,7 @@ class MainActivity : AppCompatActivity() {
                     append("&status=").append(URLEncoder.encode(newStatus, "UTF-8"))
                     if (newStatus == "preparing") {
                         append("&accepted_at=").append(URLEncoder.encode(nowStr, "UTF-8"))
-                    } else if (newStatus == "completed") {
+                    } else if (newStatus == "completed" || newStatus == "delivered") {
                         append("&completed_at=").append(URLEncoder.encode(nowStr, "UTF-8"))
                     }
                 }
@@ -1605,31 +1630,25 @@ class MainActivity : AppCompatActivity() {
                         }
                         Toast.makeText(this@MainActivity, label, Toast.LENGTH_SHORT).show()
 
-                        val idx = allOrders.indexOfFirst { it.id == orderId }
-                        if (idx != -1) {
-                            val current = allOrders[idx]
-                            allOrders[idx] = current.copy(
-                                status = newStatus,
-                                acceptedAt = if (newStatus == "preparing" && current.acceptedAt.isBlank()) nowStr else current.acceptedAt,
-                                completedAt = if ((newStatus == "completed" || newStatus == "delivered") && current.completedAt.isBlank()) nowStr else current.completedAt
-                            )
-                            updateTabUiState()
-                            refreshDisplayedOrders()
-                        }
-
-                        fetchPendingOrders()
+                        mainHandler.postDelayed({
+                            if (!isFinishing && !isDestroyed) fetchPendingOrders()
+                        }, 1000L)
                     } else {
+                        recentStatusOverrides.remove(orderId)
                         val serverError = jsonObj?.optString("error", "")
                             ?.ifBlank { jsonObj.optString("message", "") }
                             ?.ifBlank { rawBody.take(120) }
                             ?: "فشل تحديث الطلب"
                         Toast.makeText(this@MainActivity, "تعذر التحديث: $serverError", Toast.LENGTH_LONG).show()
+                        fetchPendingOrders()
                     }
                 }
             } catch (t: Throwable) {
                 mainHandler.post {
                     if (!isFinishing || isDestroyed) {
+                        recentStatusOverrides.remove(orderId)
                         Toast.makeText(this@MainActivity, "خطأ في الاتصال: ${t.message}", Toast.LENGTH_LONG).show()
+                        fetchPendingOrders()
                     }
                 }
             } finally {
