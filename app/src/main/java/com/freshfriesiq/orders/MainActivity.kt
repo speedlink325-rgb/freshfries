@@ -267,6 +267,7 @@ class MainActivity : AppCompatActivity() {
     private val updateOrderEndpoint = "/home/api_update_order.php"
     private val assignDriverUrl = "https://tawsila-iq.com/api_assign_driver.php"
     private val apiKey = "speedlink147147"
+    private val defaultStoreId = "44"
     private val pollIntervalMs = 5000L
     private val zoneExpandIntervalMs = 30000L
     private val maxSearchRadiusKm = 15
@@ -454,6 +455,7 @@ class MainActivity : AppCompatActivity() {
                 val postData = buildString {
                     append("api_key=").append(URLEncoder.encode(apiKey, "UTF-8"))
                     append("&mode=").append(URLEncoder.encode("search_zone", "UTF-8"))
+                    append("&store_id=").append(URLEncoder.encode(defaultStoreId, "UTF-8"))
                     append("&order_id=").append(URLEncoder.encode(order.id, "UTF-8"))
                     append("&order_ref=").append(URLEncoder.encode(order.displayNumber, "UTF-8"))
                     append("&customer_name=").append(URLEncoder.encode(order.customerName, "UTF-8"))
@@ -509,8 +511,31 @@ class MainActivity : AppCompatActivity() {
                             ).show()
                         }
                     }
+                } else if (code !in 200..299 || json?.optBoolean("ok", false) != true) {
+                    val errMsg = json?.optString("error", "")
+                        ?.ifBlank { json.optString("message", "") }
+                        ?.ifBlank { body.take(100) }
+                        ?: "HTTP $code"
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed && radiusKm == 1) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "استجابة البحث: $errMsg",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                mainHandler.post {
+                    if (!isFinishing && !isDestroyed && radiusKm == 1) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "خطأ إرسال البحث: ${t.message}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
             } finally {
                 try { conn?.disconnect() } catch (_: Throwable) {}
             }
