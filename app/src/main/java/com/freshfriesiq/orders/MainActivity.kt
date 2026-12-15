@@ -95,6 +95,9 @@ object OrderStatusHelper {
     fun isPreparing(status: String): Boolean =
         normalize(status) in setOf("accepted", "confirmed", "preparing", "cooking")
 
+    fun isPickedUpOrDelivery(status: String): Boolean =
+        normalize(status) in setOf("picked_up", "handed_to_driver", "out_for_delivery", "on_the_way")
+
     fun isCompleted(status: String): Boolean =
         normalize(status) in completedStatuses
 
@@ -377,7 +380,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun isOrderAcceptedByDriver(order: OrderItem): Boolean {
         val disp = OrderStatusHelper.normalize(order.dispatchStatus)
+        val st = OrderStatusHelper.normalize(order.status)
         return disp in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
+            st in setOf("picked_up", "on_the_way", "handed_to_driver", "out_for_delivery", "delivered", "completed") ||
             (order.driverName.isNotBlank() && disp != "offered" && disp != "searching")
     }
 
@@ -936,6 +941,9 @@ class MainActivity : AppCompatActivity() {
                     builder.setPositiveButton("طباعة") { _, _ -> printThermalReceipt(order) }
                     builder.setNegativeButton("جاهز") { _, _ -> updateOrderStatus(order.id, "ready") }
                 }
+                OrderStatusHelper.isPickedUpOrDelivery(order.status) || OrderStatusHelper.normalize(order.status) == "ready" -> {
+                    builder.setPositiveButton("طباعة") { _, _ -> printThermalReceipt(order) }
+                }
                 OrderStatusHelper.isCompleted(order.status) -> {
                     builder.setPositiveButton("طباعة") { _, _ -> printThermalReceipt(order) }
                 }
@@ -1245,7 +1253,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 val cleanBase = baseUrl.trimEnd('/')
                 val cleanPath = if (ordersEndpoint.startsWith("/")) ordersEndpoint else "/$ordersEndpoint"
-                val urlString = "$cleanBase$cleanPath?api_key=$apiKey"
+                val urlString = "$cleanBase$cleanPath?api_key=$apiKey&include_all=1"
 
                 val url = URL(urlString)
                 conn = (url.openConnection() as HttpURLConnection).apply {
@@ -1305,7 +1313,9 @@ class MainActivity : AppCompatActivity() {
 
                         val overrideEntry = recentStatusOverrides[srv.id]
                         val effectiveStatus = if (overrideEntry != null && overrideEntry.second > nowMs) {
-                            if (OrderStatusHelper.normalize(srv.status) == OrderStatusHelper.normalize(overrideEntry.first)) {
+                            val srvNorm = OrderStatusHelper.normalize(srv.status)
+                            val ovNorm = OrderStatusHelper.normalize(overrideEntry.first)
+                            if (srvNorm == ovNorm || OrderStatusHelper.isPickedUpOrDelivery(srvNorm) || OrderStatusHelper.isCompleted(srvNorm)) {
                                 recentStatusOverrides.remove(srv.id)
                                 srv.status
                             } else {
@@ -1320,11 +1330,13 @@ class MainActivity : AppCompatActivity() {
                         val activeRadius = activeSearchRadiusByOrder[srv.id]
 
                         val acceptedByServer = srvDispatch in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
+                            OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) ||
+                            OrderStatusHelper.isCompleted(effectiveStatus) ||
                             (srv.driverName.isNotBlank() && srvDispatch !in setOf("offered", "searching"))
 
                         val acceptedPreviously = prev != null &&
                             isOrderAcceptedByDriver(prev) &&
-                            !OrderStatusHelper.isTerminal(effectiveStatus)
+                            !OrderStatusHelper.isCancelled(effectiveStatus)
 
                         val finalAccepted = acceptedByServer || acceptedPreviously
 
@@ -1370,6 +1382,8 @@ class MainActivity : AppCompatActivity() {
                             driverLat = resolvedDriverLat,
                             driverLng = resolvedDriverLng,
                             dispatchStatus = when {
+                                OrderStatusHelper.isCompleted(effectiveStatus) || srvDispatch == "delivered" -> "delivered"
+                                OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) || srvDispatch == "picked_up" -> "picked_up"
                                 finalAccepted -> "accepted"
                                 isSearchingNow -> "searching"
                                 else -> srv.dispatchStatus
@@ -1557,8 +1571,11 @@ class MainActivity : AppCompatActivity() {
         val immediateIdx = allOrders.indexOfFirst { it.id == orderId }
         if (immediateIdx != -1) {
             val current = allOrders[immediateIdx]
+            val keepAdvancedStatus = OrderStatusHelper.isPickedUpOrDelivery(current.status) || OrderStatusHelper.isCompleted(current.status)
+            val effectiveNewStatus = if (newStatus == "ready" && keepAdvancedStatus) current.status else newStatus
+
             allOrders[immediateIdx] = current.copy(
-                status = newStatus,
+                status = effectiveNewStatus,
                 acceptedAt = if (newStatus == "preparing" && current.acceptedAt.isBlank()) nowStr else current.acceptedAt,
                 completedAt = if ((newStatus == "completed" || newStatus == "delivered") && current.completedAt.isBlank()) nowStr else current.completedAt
             )
