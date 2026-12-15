@@ -1312,28 +1312,51 @@ class MainActivity : AppCompatActivity() {
                             locallyCompletedIds.remove(srv.id)
                         }
 
-                        val overrideEntry = recentStatusOverrides[srv.id]
-                        val effectiveStatus = if (overrideEntry != null && overrideEntry.second > nowMs) {
-                            val srvNorm = OrderStatusHelper.normalize(srv.status)
-                            val ovNorm = OrderStatusHelper.normalize(overrideEntry.first)
-                            if (srvNorm == ovNorm || OrderStatusHelper.isPickedUpOrDelivery(srvNorm) || OrderStatusHelper.isCompleted(srvNorm)) {
-                                recentStatusOverrides.remove(srv.id)
-                                srv.status
-                            } else {
-                                overrideEntry.first
+                        val srvStatusNorm = OrderStatusHelper.normalize(srv.status)
+                        val srvDispatch = OrderStatusHelper.normalize(srv.dispatchStatus)
+                        val prevStatusNorm = prev?.let { OrderStatusHelper.normalize(it.status) }.orEmpty()
+                        val prevDispatchNorm = prev?.let { OrderStatusHelper.normalize(it.dispatchStatus) }.orEmpty()
+
+                        val isPickedUpNow = OrderStatusHelper.isPickedUpOrDelivery(srvStatusNorm) ||
+                            srvDispatch in setOf("picked_up", "on_the_way", "handed_to_driver")
+
+                        val wasPickedUpBefore = OrderStatusHelper.isPickedUpOrDelivery(prevStatusNorm) ||
+                            prevDispatchNorm in setOf("picked_up", "on_the_way", "handed_to_driver")
+
+                        val effectiveStatus = when {
+                            OrderStatusHelper.isCompleted(srvStatusNorm) || OrderStatusHelper.isCancelled(srvStatusNorm) -> srv.status
+                            isPickedUpNow && !OrderStatusHelper.isPickedUpOrDelivery(srvStatusNorm) -> "picked_up"
+                            wasPickedUpBefore && !OrderStatusHelper.isTerminal(srvStatusNorm) -> "picked_up"
+                            else -> {
+                                val overrideEntry = recentStatusOverrides[srv.id]
+                                if (overrideEntry != null && overrideEntry.second > nowMs) {
+                                    val ovNorm = OrderStatusHelper.normalize(overrideEntry.first)
+                                    if (srvStatusNorm == ovNorm || OrderStatusHelper.isPickedUpOrDelivery(srvStatusNorm) || OrderStatusHelper.isCompleted(srvStatusNorm)) {
+                                        recentStatusOverrides.remove(srv.id)
+                                        srv.status
+                                    } else {
+                                        overrideEntry.first
+                                    }
+                                } else {
+                                    recentStatusOverrides.remove(srv.id)
+                                    srv.status
+                                }
                             }
-                        } else {
-                            recentStatusOverrides.remove(srv.id)
-                            srv.status
                         }
 
-                        val srvDispatch = OrderStatusHelper.normalize(srv.dispatchStatus)
+                        val effectiveDispatch = when {
+                            OrderStatusHelper.isCompleted(effectiveStatus) || srvDispatch == "delivered" -> "delivered"
+                            OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) || isPickedUpNow -> "picked_up"
+                            srvDispatch in setOf("accepted", "on_the_way") -> "accepted"
+                            else -> srv.dispatchStatus
+                        }
+
                         val activeRadius = activeSearchRadiusByOrder[srv.id]
 
-                        val acceptedByServer = srvDispatch in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
+                        val acceptedByServer = effectiveDispatch in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
                             OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) ||
                             OrderStatusHelper.isCompleted(effectiveStatus) ||
-                            (srv.driverName.isNotBlank() && srvDispatch !in setOf("offered", "searching"))
+                            (srv.driverName.isNotBlank() && effectiveDispatch !in setOf("offered", "searching"))
 
                         val acceptedPreviously = prev != null &&
                             isOrderAcceptedByDriver(prev) &&
@@ -1343,7 +1366,8 @@ class MainActivity : AppCompatActivity() {
 
                         val isSearchingNow = !finalAccepted &&
                             !OrderStatusHelper.isTerminal(effectiveStatus) &&
-                            (activeSearchRunnables.containsKey(srv.id) || srvDispatch in setOf("searching", "offered"))
+                            !OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) &&
+                            (activeSearchRunnables.containsKey(srv.id) || effectiveDispatch in setOf("searching", "offered"))
 
                         val resolvedDriverName = if (finalAccepted) {
                             srv.driverName.ifBlank { prev?.driverName.orEmpty() }
@@ -1371,7 +1395,7 @@ class MainActivity : AppCompatActivity() {
                             ""
                         }
 
-                        if (finalAccepted || OrderStatusHelper.isTerminal(effectiveStatus)) {
+                        if (finalAccepted || OrderStatusHelper.isTerminal(effectiveStatus) || OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus)) {
                             stopDriverSearchForOrder(srv.id)
                         }
 
@@ -1383,11 +1407,11 @@ class MainActivity : AppCompatActivity() {
                             driverLat = resolvedDriverLat,
                             driverLng = resolvedDriverLng,
                             dispatchStatus = when {
-                                OrderStatusHelper.isCompleted(effectiveStatus) || srvDispatch == "delivered" -> "delivered"
-                                OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) || srvDispatch == "picked_up" -> "picked_up"
+                                OrderStatusHelper.isCompleted(effectiveStatus) || effectiveDispatch == "delivered" -> "delivered"
+                                OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) || effectiveDispatch == "picked_up" -> "picked_up"
                                 finalAccepted -> "accepted"
                                 isSearchingNow -> "searching"
-                                else -> srv.dispatchStatus
+                                else -> effectiveDispatch
                             },
                             searchRadiusKm = activeRadius ?: srv.searchRadiusKm.coerceAtLeast(1)
                         )
@@ -1678,3 +1702,6 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 }
+```[cite: 10]
+
+هل تريد كوداً كاملاً لأي ملف آخر مثل `OrdersAdapter.kt` أو `api_get_pending_orders.php` أيضاً؟
