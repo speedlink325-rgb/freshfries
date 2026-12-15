@@ -25,6 +25,16 @@ jobs:
           gradle-version: '8.7'
           cache-read-only: false
 
+      - name: Cache Gradle dependencies and wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-8.7-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-8.7-${{ runner.os }}-
+
       - name: Build Debug APK with retry on 429
         run: |
           set -o pipefail
@@ -39,11 +49,22 @@ jobs:
           max_attempts=3
           while [ $attempt -le $max_attempts ]; do
             echo "Build attempt $attempt of $max_attempts..."
-            if $GRADLE_CMD assembleDebug --stacktrace --no-daemon; then
-              exit 0
+            if [ $attempt -eq 1 ]; then
+              if $GRADLE_CMD assembleDebug --no-daemon; then
+                exit 0
+              fi
+            else
+              # في المحاولات اللاحقة نجرّب أولاً بالكاش المتاح لتجنب ضرب المستودعات مجدداً إذا كانت الملفات موجودة
+              if $GRADLE_CMD assembleDebug --offline --no-daemon; then
+                exit 0
+              fi
+              if $GRADLE_CMD assembleDebug --refresh-dependencies --no-daemon; then
+                exit 0
+              fi
             fi
+
             if [ $attempt -lt $max_attempts ]; then
-              sleep_sec=$((attempt * 20))
+              sleep_sec=$((attempt * 30))
               echo "Gradle build failed (possible 429 rate limit). Retrying in ${sleep_sec}s..."
               sleep $sleep_sec
             fi
