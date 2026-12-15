@@ -183,12 +183,17 @@ class OrdersAdapter(
 
         val statusInfo = when {
             OrderStatusHelper.isPreparing(normalizedStatus) -> Triple(
-                "تم الاستلام وجاري التحضير",
+                "تم قبول طلبك وجاري التحضير",
                 Color.parseColor("#1E3A8A"),
                 Color.parseColor("#DBEAFE")
             )
-            normalizedStatus in setOf("ready", "handed_to_driver", "out_for_delivery") -> Triple(
-                "تم تسليم للمندوب",
+            normalizedStatus == "ready" -> Triple(
+                "انتظار استلام السائق طلبك",
+                Color.parseColor("#7A4F01"),
+                Color.parseColor("#FEF3C7")
+            )
+            normalizedStatus in setOf("picked_up", "handed_to_driver", "out_for_delivery", "on_the_way") -> Triple(
+                "تم الاستلام وفي طريقه اليك",
                 Color.parseColor("#0369A1"),
                 Color.parseColor("#E0F2FE")
             )
