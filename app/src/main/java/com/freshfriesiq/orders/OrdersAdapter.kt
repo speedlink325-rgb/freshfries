@@ -26,6 +26,7 @@ class OrdersAdapter(
     private val onWhatsAppClick: (OrderItem) -> Unit,
     private val onConfirmClick: (OrderItem) -> Unit,
     private val onReadyClick: (OrderItem) -> Unit,
+    private val onCompleteClick: (OrderItem) -> Unit,
     private val onCancelClick: (OrderItem) -> Unit,
     private val onAssignDriverClick: (OrderItem) -> Unit,
     private val onPrintClick: (OrderItem) -> Unit
@@ -67,6 +68,7 @@ class OrdersAdapter(
         val btnMap: Button = itemView.findViewById(R.id.btnMap)
         val btnConfirm: Button = itemView.findViewById(R.id.btnConfirm)
         val btnReady: Button = itemView.findViewById(R.id.btnReady)
+        val btnComplete: Button = itemView.findViewById(R.id.btnComplete)
         val btnCancel: Button = itemView.findViewById(R.id.btnCancel)
         val btnAssignDriver: Button = itemView.findViewById(R.id.btnAssignDriver)
         val btnTrackDriver: Button = itemView.findViewById(R.id.btnTrackDriver)
@@ -333,6 +335,7 @@ class OrdersAdapter(
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
                 holder.btnReady.visibility = View.GONE
+                holder.btnComplete.visibility = View.GONE
                 holder.btnAssignDriver.visibility = View.GONE
                 holder.btnPrint.visibility = View.VISIBLE
             }
@@ -340,6 +343,7 @@ class OrdersAdapter(
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
                 holder.btnReady.visibility = View.GONE
+                holder.btnComplete.visibility = View.VISIBLE
                 holder.btnAssignDriver.visibility = if (canAssignDriver) View.VISIBLE else View.GONE
                 holder.btnPrint.visibility = View.VISIBLE
             }
@@ -347,6 +351,7 @@ class OrdersAdapter(
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
                 holder.btnReady.visibility = View.VISIBLE
+                holder.btnComplete.visibility = View.GONE
                 holder.btnAssignDriver.visibility = if (canAssignDriver) View.VISIBLE else View.GONE
                 holder.btnPrint.visibility = View.VISIBLE
             }
@@ -354,6 +359,7 @@ class OrdersAdapter(
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
                 holder.btnReady.visibility = View.GONE
+                holder.btnComplete.visibility = View.GONE
                 holder.btnAssignDriver.visibility = View.GONE
                 holder.btnPrint.visibility = View.GONE
             }
@@ -361,6 +367,7 @@ class OrdersAdapter(
                 holder.btnConfirm.visibility = View.VISIBLE
                 holder.btnCancel.visibility = View.VISIBLE
                 holder.btnReady.visibility = View.GONE
+                holder.btnComplete.visibility = View.GONE
                 holder.btnAssignDriver.visibility = if (canAssignDriver) View.VISIBLE else View.GONE
                 holder.btnPrint.visibility = View.GONE
             }
@@ -368,6 +375,7 @@ class OrdersAdapter(
 
         holder.btnConfirm.setOnClickListener { onConfirmClick(order) }
         holder.btnReady.setOnClickListener { onReadyClick(order) }
+        holder.btnComplete.setOnClickListener { onCompleteClick(order) }
         holder.btnCancel.setOnClickListener { onCancelClick(order) }
         holder.btnAssignDriver.setOnClickListener { onAssignDriverClick(order) }
         holder.btnPrint.setOnClickListener { onPrintClick(order) }
