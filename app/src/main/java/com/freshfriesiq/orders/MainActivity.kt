@@ -92,7 +92,8 @@ data class OrderItem(
 object OrderStatusHelper {
     private val activeStatuses = setOf(
         "pending", "new", "waiting", "accepted", "confirmed", "preparing", "cooking",
-        "ready", "picked_up", "handed_to_driver", "out_for_delivery", "on_the_way"
+        "ready", "picked_up", "handed_to_driver", "out_for_delivery", "on_the_way",
+        "reserved", "booked"
     )
     private val completedStatuses = setOf(
         "completed", "done", "delivered"
@@ -143,6 +144,17 @@ object OrderStatusHelper {
     fun isActiveTabOrder(status: String): Boolean {
         val s = normalize(status)
         return s !in completedStatuses && s !in cancelledStatuses || s in activeStatuses
+    }
+
+    fun shouldAlertForOrder(order: OrderItem, locallyCompletedIds: Set<String>): Boolean {
+        if (order.id in locallyCompletedIds) return false
+        if (isTerminal(order.status)) return false
+        val norm = normalize(order.status)
+        if (norm in setOf("pending", "new", "waiting")) return true
+        if (isReservation(order) && norm in setOf("preparing", "accepted", "confirmed", "cooking", "reserved", "booked")) {
+            return true
+        }
+        return false
     }
 }
 
@@ -313,8 +325,8 @@ class MainActivity : AppCompatActivity() {
     private val zoneExpandIntervalMs = 30000L
     private val maxSearchRadiusKm = 15
 
-    private val prefsName = "freshfries_alert_prefs"
-    private val keyNotifiedIds = "notified_order_ids"
+    private val prefsName = "freshfries_activity_alert_prefs"
+    private val keyNotifiedIds = "activity_notified_order_ids"
     private val notifiedOrderIds = mutableSetOf<String>()
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -496,6 +508,7 @@ class MainActivity : AppCompatActivity() {
                 action = OrderAlertService.ACTION_TRIGGER_ALERT
                 putExtra("order_ref", order?.displayNumber.orEmpty())
                 putExtra("customer_name", order?.customerName.orEmpty())
+                putExtra("is_reservation", order?.let { OrderStatusHelper.isReservation(it) } ?: false)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 ContextCompat.startForegroundService(this, intent)
@@ -1541,18 +1554,18 @@ class MainActivity : AppCompatActivity() {
 
                 consecutiveFetchErrors = 0
                 val parsedOrders = parseOrdersJson(trimmed)
-                val pendingOrders = parsedOrders.filter {
-                    val norm = OrderStatusHelper.normalize(it.status)
-                    it.id !in locallyCompletedIds && norm in setOf("pending", "new", "waiting")
+                val alertableOrders = parsedOrders.filter {
+                    OrderStatusHelper.shouldAlertForOrder(it, locallyCompletedIds)
                 }
-                val currentPendingIds = pendingOrders.map { it.id }.toSet()
-                val brandNewOrders = pendingOrders.filter { it.id !in notifiedOrderIds }
+                val currentAlertableIds = alertableOrders.map { it.id }.toSet()
+                val brandNewOrders = alertableOrders.filter { it.id !in notifiedOrderIds }
 
+                notifiedOrderIds.retainAll(currentAlertableIds)
                 if (brandNewOrders.isNotEmpty()) {
                     notifiedOrderIds.addAll(brandNewOrders.map { it.id })
-                    saveNotifiedOrderIds()
                 }
-                knownPendingIds = currentPendingIds
+                saveNotifiedOrderIds()
+                knownPendingIds = currentAlertableIds
 
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
@@ -1691,7 +1704,7 @@ class MainActivity : AppCompatActivity() {
 
                     if (brandNewOrders.isNotEmpty()) {
                         startContinuousAlarm(brandNewOrders.first())
-                    } else if (currentPendingIds.isEmpty() && isAlarmPlaying) {
+                    } else if (currentAlertableIds.isEmpty() && isAlarmPlaying) {
                         stopContinuousAlarm()
                     }
 
@@ -1964,9 +1977,11 @@ class MainActivity : AppCompatActivity() {
                     if (isFinishing || isDestroyed) return@post
 
                     if (isSuccess) {
+                        val targetOrder = allOrders.find { it.id == orderId }
+                        val isRes = targetOrder != null && OrderStatusHelper.isReservation(targetOrder)
                         val label = when (newStatus) {
-                            "preparing" -> "تم قبول طلبك وجاري التحضير"
-                            "ready" -> "جاهز - بانتظار التسليم للزبون"
+                            "preparing" -> if (isRes) "تم تأكيد الحجز وجاري التحضير" else "تم قبول طلبك وجاري التحضير"
+                            "ready" -> if (isRes) "الحجز جاهز" else "جاهز - بانتظار التسليم للزبون"
                             "completed", "delivered" -> "تم التسليم للزبون - مكتمل"
                             "cancelled" -> "تم الرفض"
                             else -> "تم تحديث حالة الطلب"
