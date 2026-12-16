@@ -296,10 +296,14 @@ object OrderBillingHelper {
         val netItems = max(0L, rawSubtotal - effectiveDiscount)
         val computedWithDelivery = max(0L, netItems + parsedDelivery)
 
-        val finalTotal = when {
-            parsedDelivery > 0L && parsedFinalFromField < computedWithDelivery -> computedWithDelivery
-            parsedFinalFromField > 0L -> parsedFinalFromField
-            else -> computedWithDelivery
+        val finalTotal = if (isReservation) {
+            netItems
+        } else {
+            when {
+                parsedDelivery > 0L && parsedFinalFromField < computedWithDelivery -> computedWithDelivery
+                parsedFinalFromField > 0L -> parsedFinalFromField
+                else -> computedWithDelivery
+            }
         }
 
         return ComputedBilling(
@@ -713,7 +717,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateOrderSearchState(orderId: String, radiusKm: Int, dispatchStatus: String) {
         val idx = allOrders.indexOfFirst { it.id == orderId }
-        if (idx != -1) {
+        if (idx != -1 && !OrderStatusHelper.isReservation(allOrders[idx])) {
             allOrders[idx] = allOrders[idx].copy(
                 dispatchStatus = dispatchStatus,
                 searchRadiusKm = radiusKm
@@ -723,6 +727,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dispatchToNearestInZone(order: OrderItem, radiusKm: Int) {
+        if (OrderStatusHelper.isReservation(order)) return
         Thread {
             var conn: HttpURLConnection? = null
             try {
@@ -775,7 +780,7 @@ class MainActivity : AppCompatActivity() {
                         if (isFinishing || isDestroyed) return@post
                         stopDriverSearchForOrder(order.id)
                         val idx = allOrders.indexOfFirst { it.id == order.id }
-                        if (idx != -1) {
+                        if (idx != -1 && !OrderStatusHelper.isReservation(allOrders[idx])) {
                             allOrders[idx] = allOrders[idx].copy(
                                 driverName = if (dName.isNotBlank()) dName else allOrders[idx].driverName,
                                 driverPhone = if (dPhone.isNotBlank()) dPhone else allOrders[idx].driverPhone,
@@ -1183,8 +1188,10 @@ class MainActivity : AppCompatActivity() {
                 if (orderTimeOnce.isNotBlank()) add("وقت الطلب: $orderTimeOnce")
                 if (order.phone.isNotBlank()) add("الهاتف: ${order.phone}")
                 if (order.trackingCode.isNotBlank()) add("كود التتبع: ${order.trackingCode}")
-                for (cLine in sections.extraCustomerLines) {
-                    if (!shouldHideFromOrderDialog(cLine)) add(cLine)
+                if (!isReservation) {
+                    for (cLine in sections.extraCustomerLines) {
+                        if (!shouldHideFromOrderDialog(cLine)) add(cLine)
+                    }
                 }
             }
 
@@ -1618,7 +1625,11 @@ class MainActivity : AppCompatActivity() {
                                 val overrideEntry = recentStatusOverrides[srv.id]
                                 if (overrideEntry != null && overrideEntry.second > nowMs) {
                                     val ovNorm = OrderStatusHelper.normalize(overrideEntry.first)
-                                    if (srvStatusNorm == ovNorm || OrderStatusHelper.isPickedUpOrDelivery(srvStatusNorm) || OrderStatusHelper.isCompleted(srvStatusNorm)) {
+                                    val serverProgressedPastOverride =
+                                        (ovNorm == "preparing" && (srvStatusNorm == "ready" || OrderStatusHelper.isPickedUpOrDelivery(srvStatusNorm) || OrderStatusHelper.isCompleted(srvStatusNorm))) ||
+                                            (ovNorm == "ready" && (OrderStatusHelper.isPickedUpOrDelivery(srvStatusNorm) || OrderStatusHelper.isCompleted(srvStatusNorm))) ||
+                                            (OrderStatusHelper.isPickedUpOrDelivery(ovNorm) && OrderStatusHelper.isCompleted(srvStatusNorm))
+                                    if (srvStatusNorm == ovNorm || serverProgressedPastOverride) {
                                         recentStatusOverrides.remove(srv.id)
                                         srv.status
                                     } else {
@@ -1835,19 +1846,23 @@ class MainActivity : AppCompatActivity() {
             val acceptedAt = obj.optString("accepted_at", obj.optString("preparing_at", "")).trim()
             val completedAt = obj.optString("completed_at", obj.optString("delivered_at", obj.optString("ready_at", ""))).trim()
 
-            val latitude = obj.optString("latitude", obj.optString("lat", "")).trim()
-            val longitude = obj.optString("longitude", obj.optString("lng", obj.optString("lon", ""))).trim()
-            val locationUrl = obj.optString(
+            val isResItem = resolvedOrderType.equals("reservation", ignoreCase = true) ||
+                resolvedOrderType.contains("حجز", ignoreCase = true) ||
+                finalDetails.contains("حجز", ignoreCase = true)
+
+            val latitude = if (isResItem) "" else obj.optString("latitude", obj.optString("lat", "")).trim()
+            val longitude = if (isResItem) "" else obj.optString("longitude", obj.optString("lng", obj.optString("lon", ""))).trim()
+            val locationUrl = if (isResItem) "" else obj.optString(
                 "location_url",
                 obj.optString("map_url", obj.optString("google_maps_url", obj.optString("maps_url", "")))
             ).trim()
 
-            val dispatchStatus = obj.optString("dispatch_status", "").trim()
-            val driverName = obj.optString("driver_name", "").trim()
-            val driverPhone = obj.optString("driver_phone", "").trim()
-            val vehicleType = obj.optString("vehicle_type", "").trim()
-            val driverLat = obj.optString("driver_lat", "").trim()
-            val driverLng = obj.optString("driver_lng", "").trim()
+            val dispatchStatus = if (isResItem) "" else obj.optString("dispatch_status", "").trim()
+            val driverName = if (isResItem) "" else obj.optString("driver_name", "").trim()
+            val driverPhone = if (isResItem) "" else obj.optString("driver_phone", "").trim()
+            val vehicleType = if (isResItem) "" else obj.optString("vehicle_type", "").trim()
+            val driverLat = if (isResItem) "" else obj.optString("driver_lat", "").trim()
+            val driverLng = if (isResItem) "" else obj.optString("driver_lng", "").trim()
             val isInsulated = obj.optInt("is_insulated", 1)
             val searchRadiusKm = obj.optInt("search_radius_km", 1).coerceIn(1, 15)
 
@@ -1861,7 +1876,9 @@ class MainActivity : AppCompatActivity() {
 
             val couponCode = obj.optString("coupon_code", "").trim()
 
-            val deliveryFee = if (obj.has("delivery_fee") && !obj.isNull("delivery_fee")) {
+            val deliveryFee = if (isResItem) {
+                0L
+            } else if (obj.has("delivery_fee") && !obj.isNull("delivery_fee")) {
                 OrderBillingHelper.parseAmount(obj.optString("delivery_fee"))
             } else null
 
@@ -2005,7 +2022,7 @@ class MainActivity : AppCompatActivity() {
                         val isRes = targetOrder != null && OrderStatusHelper.isReservation(targetOrder)
                         val label = when (newStatus) {
                             "preparing" -> if (isRes) "تم تأكيد الحجز وجاري التحضير" else "تم قبول طلبك وجاري التحضير"
-                            "ready" -> if (isRes) "الحجز جاهز" else "جاهز - بانتظار التسليم للزبون"
+                            "ready" -> if (isRes) "الحجز جاهز بانتظار استلامك" else "جاهز - بانتظار التسليم للزبون"
                             "completed", "delivered" -> "تم التسليم للزبون - مكتمل"
                             "cancelled" -> "تم الرفض"
                             else -> "تم تحديث حالة الطلب"
