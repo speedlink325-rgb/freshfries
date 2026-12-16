@@ -930,77 +930,94 @@ class MainActivity : AppCompatActivity() {
         val trimmed = rawDetails.trim()
         if (trimmed.isEmpty()) return ""
 
-        val jsonArrayStr = when {
-            trimmed.startsWith("[") -> trimmed
-            trimmed.startsWith("{") -> {
-                try {
-                    val obj = JSONObject(trimmed)
-                    obj.optJSONArray("items")?.toString() ?: trimmed
-                } catch (_: Throwable) {
-                    trimmed
-                }
+        val linesWithoutTypeTag = trimmed.lines()
+            .filterNot { line ->
+                val l = line.trim().lowercase(Locale.ROOT)
+                l == "نوع الطلب: حجز" || l == "نوع الطلب : حجز" || l == "[نوع الطلب: حجز]"
             }
-            else -> null
+            .joinToString("\n")
+            .trim()
+
+        val jsonCandidate = when {
+            linesWithoutTypeTag.startsWith("[") || linesWithoutTypeTag.startsWith("{") -> linesWithoutTypeTag
+            else -> {
+                val idxArr = linesWithoutTypeTag.indexOf('[')
+                val idxObj = linesWithoutTypeTag.indexOf('{')
+                val startIdx = when {
+                    idxArr >= 0 && idxObj >= 0 -> minOf(idxArr, idxObj)
+                    idxArr >= 0 -> idxArr
+                    idxObj >= 0 -> idxObj
+                    else -> -1
+                }
+                if (startIdx >= 0) linesWithoutTypeTag.substring(startIdx).trim() else null
+            }
         }
 
-        if (jsonArrayStr != null && jsonArrayStr.trim().startsWith("[")) {
+        if (jsonCandidate != null) {
             try {
-                val arr = JSONArray(jsonArrayStr)
-                val nf = NumberFormat.getNumberInstance(Locale.US)
-                val lines = mutableListOf<String>()
-
-                for (i in 0 until arr.length()) {
-                    val item = arr.optJSONObject(i) ?: continue
-                    val name = item.optString("name", "عنصر").trim()
-                    val qty = item.optInt("quantity", 1).coerceAtLeast(1)
-                    val unitPrice = item.optDouble("price", 0.0)
-                    val lineTotal = if (item.has("total") && !item.isNull("total")) {
-                        item.optDouble("total", unitPrice * qty)
-                    } else {
-                        unitPrice * qty
-                    }
-
-                    lines.add("• $name × $qty (${nf.format(lineTotal.roundToLong())} د.ع)")
-
-                    val removedArr = item.optJSONArray("removed_components")
-                    if (removedArr != null && removedArr.length() > 0) {
-                        val removedNames = mutableListOf<String>()
-                        for (r in 0 until removedArr.length()) {
-                            val remObj = removedArr.opt(r)
-                            val rName = when (remObj) {
-                                is JSONObject -> remObj.optString("name", "").trim()
-                                else -> remObj?.toString()?.trim().orEmpty()
-                            }
-                            if (rName.isNotEmpty()) removedNames.add(rName)
-                        }
-                        if (removedNames.isNotEmpty()) {
-                            lines.add("   ✗ بدون: ${removedNames.joinToString("، ")}")
-                        }
-                    }
-
-                    val bevObj = item.optJSONObject("selected_beverage")
-                    if (bevObj != null) {
-                        val bevName = bevObj.optString("name", "").trim()
-                        val bevPrice = bevObj.optDouble("price", 0.0).roundToLong()
-                        if (bevName.isNotEmpty()) {
-                            val priceNote = when {
-                                bevPrice > 0L -> " (+${nf.format(bevPrice)} د.ع)"
-                                bevPrice < 0L -> " (${nf.format(bevPrice)} د.ع)"
-                                else -> " (مجاني)"
-                            }
-                            lines.add("   🥤 المشروب: $bevName$priceNote")
-                        }
-                    }
+                val arr: JSONArray? = when {
+                    jsonCandidate.startsWith("[") -> JSONArray(jsonCandidate)
+                    jsonCandidate.startsWith("{") -> JSONObject(jsonCandidate).optJSONArray("items")
+                    else -> null
                 }
 
-                if (lines.isNotEmpty()) {
-                    return lines.joinToString("\n")
+                if (arr != null && arr.length() > 0) {
+                    val nf = NumberFormat.getNumberInstance(Locale.US)
+                    val outLines = mutableListOf<String>()
+
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val name = item.optString("name", "عنصر").trim()
+                        val qty = item.optInt("quantity", 1).coerceAtLeast(1)
+                        val unitPrice = item.optDouble("price", 0.0)
+                        val lineTotal = if (item.has("total") && !item.isNull("total")) {
+                            item.optDouble("total", unitPrice * qty)
+                        } else {
+                            unitPrice * qty
+                        }
+
+                        outLines.add("• $name × $qty (${nf.format(lineTotal.roundToLong())} د.ع)")
+
+                        val removedArr = item.optJSONArray("removed_components")
+                        if (removedArr != null && removedArr.length() > 0) {
+                            val removedNames = mutableListOf<String>()
+                            for (r in 0 until removedArr.length()) {
+                                val remObj = removedArr.opt(r)
+                                val rName = when (remObj) {
+                                    is JSONObject -> remObj.optString("name", "").trim()
+                                    else -> remObj?.toString()?.trim().orEmpty()
+                                }
+                                if (rName.isNotEmpty()) removedNames.add(rName)
+                            }
+                            if (removedNames.isNotEmpty()) {
+                                outLines.add("   ✗ بدون: ${removedNames.joinToString("، ")}")
+                            }
+                        }
+
+                        val bevObj = item.optJSONObject("selected_beverage")
+                        if (bevObj != null) {
+                            val bevName = bevObj.optString("name", "").trim()
+                            val bevPrice = bevObj.optDouble("price", 0.0).roundToLong()
+                            if (bevName.isNotEmpty()) {
+                                val priceNote = when {
+                                    bevPrice > 0L -> " (+${nf.format(bevPrice)} د.ع)"
+                                    bevPrice < 0L -> " (${nf.format(bevPrice)} د.ع)"
+                                    else -> " (مجاني)"
+                                }
+                                outLines.add("   🥤 المشروب: $bevName$priceNote")
+                            }
+                        }
+                    }
+
+                    if (outLines.isNotEmpty()) {
+                        return outLines.joinToString("\n")
+                    }
                 }
             } catch (_: Throwable) {
             }
         }
 
-        return rawDetails
+        return linesWithoutTypeTag
     }
 
     private fun shouldHideFromOrderDialog(line: String): Boolean {
@@ -1154,7 +1171,6 @@ class MainActivity : AppCompatActivity() {
             }
 
             val itemLines = mutableListOf<String>().apply {
-                if (isReservation) add("نوع الطلب: حجز")
                 if (cleanedItemLines.isNotEmpty()) {
                     addAll(cleanedItemLines)
                 } else {
