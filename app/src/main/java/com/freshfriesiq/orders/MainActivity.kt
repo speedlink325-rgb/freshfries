@@ -351,6 +351,9 @@ class MainActivity : AppCompatActivity() {
     private var rvOrders: RecyclerView? = null
 
     private var mediaPlayer: MediaPlayer? = null
+    @Volatile
+    private var activeAudioTrack: AudioTrack? = null
+    @Volatile
     private var isAlarmPlaying = false
     private var knownPendingIds = setOf<String>()
     private var consecutiveFetchErrors = 0
@@ -360,7 +363,7 @@ class MainActivity : AppCompatActivity() {
 
     private val alarmRepeatRunnable = object : Runnable {
         override fun run() {
-            if (!isAlarmPlaying) return
+            if (!isAlarmPlaying || isFinishing || isDestroyed) return
             playModernChimeTone()
             vibrateForNewOrder()
             mainHandler.postDelayed(this, 3500L)
@@ -402,7 +405,15 @@ class MainActivity : AppCompatActivity() {
                 onWhatsAppClick = { order -> openWhatsAppChat(order) },
                 onConfirmClick = { order -> updateOrderStatus(order.id, "preparing") },
                 onReadyClick = { order -> updateOrderStatus(order.id, "ready") },
-                onCompleteClick = { order -> updateOrderStatus(order.id, "completed") },
+                onCompleteClick = { order ->
+                    val isRes = OrderStatusHelper.isReservation(order)
+                    val hasDriver = !isRes && isOrderAcceptedByDriver(order)
+                    updateOrderStatus(
+                        orderId = order.id,
+                        newStatus = "completed",
+                        isExternalCourier = !isRes && !hasDriver
+                    )
+                },
                 onCancelClick = { order -> updateOrderStatus(order.id, "cancelled") },
                 onAssignDriverClick = { order -> startNearestDriverDispatch(order) },
                 onPrintClick = { order -> printThermalReceipt(order) }
@@ -547,9 +558,33 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun releaseActiveAudioTrack() {
+        try {
+            activeAudioTrack?.let { track ->
+                try {
+                    if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                        track.stop()
+                    }
+                } catch (_: Throwable) {
+                }
+                try {
+                    track.release()
+                } catch (_: Throwable) {
+                }
+            }
+        } catch (_: Throwable) {
+        } finally {
+            activeAudioTrack = null
+        }
+    }
+
     private fun playModernChimeTone() {
+        if (!isAlarmPlaying) return
         Thread {
             try {
+                if (!isAlarmPlaying) return@Thread
+                releaseActiveAudioTrack()
+
                 val sampleRate = 44100
                 val notesHz = listOf(523.25, 659.25, 783.99, 987.77)
                 val noteSamples = (sampleRate * 0.16).toInt()
@@ -611,12 +646,18 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
 
+                activeAudioTrack = track
+                if (!isAlarmPlaying) {
+                    releaseActiveAudioTrack()
+                    return@Thread
+                }
+
                 track.write(pcm, 0, pcm.size)
                 track.play()
                 Thread.sleep(((totalSamples * 1000L) / sampleRate) + 120L)
-                track.stop()
-                track.release()
+                releaseActiveAudioTrack()
             } catch (_: Throwable) {
+                releaseActiveAudioTrack()
             }
         }.start()
     }
@@ -634,6 +675,7 @@ class MainActivity : AppCompatActivity() {
     private fun stopContinuousAlarm() {
         isAlarmPlaying = false
         mainHandler.removeCallbacks(alarmRepeatRunnable)
+        releaseActiveAudioTrack()
         try {
             mediaPlayer?.let { mp ->
                 if (mp.isPlaying) mp.stop()
@@ -1257,7 +1299,13 @@ class MainActivity : AppCompatActivity() {
                     builder.setNegativeButton("جاهز") { _, _ -> updateOrderStatus(order.id, "ready") }
                 }
                 OrderStatusHelper.isPickedUpOrDelivery(order.status) || OrderStatusHelper.normalize(order.status) == "ready" -> {
-                    builder.setPositiveButton("تم التسليم للزبون") { _, _ -> updateOrderStatus(order.id, "completed") }
+                    builder.setPositiveButton("تم التسليم للزبون") { _, _ ->
+                        updateOrderStatus(
+                            orderId = order.id,
+                            newStatus = "completed",
+                            isExternalCourier = !isReservation && !acceptedDriver
+                        )
+                    }
                     builder.setNegativeButton("طباعة") { _, _ -> printThermalReceipt(order) }
                 }
                 else -> {
@@ -1925,7 +1973,11 @@ class MainActivity : AppCompatActivity() {
         return result
     }
 
-    private fun updateOrderStatus(orderId: String, newStatus: String) {
+    private fun updateOrderStatus(
+        orderId: String,
+        newStatus: String,
+        isExternalCourier: Boolean = false
+    ) {
         if (orderId.isBlank()) return
 
         notifiedOrderIds.add(orderId)
@@ -1983,6 +2035,9 @@ class MainActivity : AppCompatActivity() {
                     append("api_key=").append(URLEncoder.encode(apiKey, "UTF-8"))
                     append("&order_id=").append(URLEncoder.encode(orderId, "UTF-8"))
                     append("&status=").append(URLEncoder.encode(newStatus, "UTF-8"))
+                    if (isCompleting && isExternalCourier) {
+                        append("&external_courier=1")
+                    }
                     if (newStatus == "preparing") {
                         append("&accepted_at=").append(URLEncoder.encode(nowStr, "UTF-8"))
                     } else if (isCompleting) {
