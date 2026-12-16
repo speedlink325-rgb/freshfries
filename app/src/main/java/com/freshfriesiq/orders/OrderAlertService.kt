@@ -88,7 +88,8 @@ class OrderAlertService : Service() {
             ACTION_TRIGGER_ALERT -> {
                 val orderRef = intent.getStringExtra("order_ref").orEmpty()
                 val customerName = intent.getStringExtra("customer_name").orEmpty()
-                startRingingAlert(orderRef, customerName)
+                val isReservation = intent.getBooleanExtra("is_reservation", false)
+                startRingingAlert(orderRef, customerName, isReservation)
             }
             ACTION_STOP_ALERT -> {
                 stopRingingAlert()
@@ -119,8 +120,34 @@ class OrderAlertService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun startRingingAlert(orderRef: String, customerName: String) {
-        updateAlertNotification(orderRef, customerName)
+    private fun isAlertableJsonObject(obj: JSONObject, status: String, isReservation: Boolean): Boolean {
+        val terminalStatuses = setOf(
+            "completed", "done", "delivered", "cancelled", "canceled", "rejected", "refused"
+        )
+        if (status in terminalStatuses) return false
+        if (status in setOf("pending", "new", "waiting")) return true
+        if (isReservation && status in setOf("preparing", "accepted", "confirmed", "cooking", "reserved", "booked")) {
+            return true
+        }
+        return false
+    }
+
+    private fun detectReservationFromJson(obj: JSONObject): Boolean {
+        if (obj.optBoolean("is_reservation", false)) return true
+        val orderType = obj.optString(
+            "order_type",
+            obj.optString("delivery_type", obj.optString("service_type", obj.optString("type", "")))
+        ).lowercase(Locale.ROOT).trim()
+        val notes = obj.optString("notes", obj.optString("order_notes", "")).lowercase(Locale.ROOT)
+        val details = obj.optString("details", obj.optString("order_details", "")).lowercase(Locale.ROOT)
+        val keywords = listOf("reservation", "booking", "book", "pickup", "pick_up", "حجز")
+        return keywords.any { kw ->
+            orderType == kw || orderType.contains(kw) || notes.contains(kw) || details.contains(kw)
+        }
+    }
+
+    private fun startRingingAlert(orderRef: String, customerName: String, isReservation: Boolean) {
+        updateAlertNotification(orderRef, customerName, isReservation)
         if (isAlertRinging) return
         isAlertRinging = true
         handler.removeCallbacks(chimeRunnable)
@@ -157,7 +184,7 @@ class OrderAlertService : Service() {
         Thread {
             try {
                 val sampleRate = 44100
-                val notesHz = listOf(523.25, 659.25, 783.99, 987.77) // C5 -> E5 -> G5 -> B5
+                val notesHz = listOf(523.25, 659.25, 783.99, 987.77)
                 val noteDurationSec = 0.16
                 val gapDurationSec = 0.04
                 val samplesPerNote = (sampleRate * noteDurationSec).toInt()
@@ -264,10 +291,11 @@ class OrderAlertService : Service() {
 
                 val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val notified = prefs.getStringSet(KEY_NOTIFIED_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
-                val currentPendingIds = mutableSetOf<String>()
+                val activeAlertableIds = mutableSetOf<String>()
 
                 var newestOrderRef = ""
                 var newestCustomer = ""
+                var newestIsReservation = false
                 var foundBrandNew = false
 
                 for (i in 0 until array.length()) {
@@ -277,25 +305,28 @@ class OrderAlertService : Service() {
 
                     val status = obj.optString("status", obj.optString("order_status", "pending"))
                         .lowercase(Locale.ROOT).trim()
+                    val isReservation = detectReservationFromJson(obj)
 
-                    if (status in setOf("pending", "new", "waiting")) {
-                        currentPendingIds.add(id)
+                    if (isAlertableJsonObject(obj, status, isReservation)) {
+                        activeAlertableIds.add(id)
                         if (id !in notified) {
                             notified.add(id)
                             foundBrandNew = true
                             newestOrderRef = obj.optString("order_number", obj.optString("display_number", id)).trim()
                             newestCustomer = obj.optString("customer_name", obj.optString("name", "زبون")).trim()
+                            newestIsReservation = isReservation
                         }
                     }
                 }
 
-                notified.retainAll(notified.intersect(currentPendingIds) + currentPendingIds)
+                // إزالة المعرفات التي خرجت من الحالة النشطة/المعلّقة حتى لا تبقى عالقة للأبد
+                notified.retainAll(activeAlertableIds)
                 prefs.edit().putStringSet(KEY_NOTIFIED_IDS, notified).apply()
 
                 handler.post {
                     if (foundBrandNew) {
-                        startRingingAlert(newestOrderRef, newestCustomer)
-                    } else if (currentPendingIds.isEmpty() && isAlertRinging) {
+                        startRingingAlert(newestOrderRef, newestCustomer, newestIsReservation)
+                    } else if (activeAlertableIds.isEmpty() && isAlertRinging) {
                         stopRingingAlert()
                     }
                 }
@@ -315,16 +346,16 @@ class OrderAlertService : Service() {
             "مراقبة طلبات فريش فرايز",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "إبقاء استقبال الطلبات نشطاً في الخلفية"
+            description = "إبقاء استقبال الطلبات والحجوزات نشطاً في الخلفية"
             setShowBadge(false)
         }
 
         val alertChannel = NotificationChannel(
             CHANNEL_ALERT_ID,
-            "تنبيه طلب جديد - فريش فرايز",
+            "تنبيه طلب أو حجز جديد - فريش فرايز",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "رنين وتنبيه فوري عند وصول طلب جديد"
+            description = "رنين وتنبيه فوري عند وصول طلب أو حجز جديد"
             enableVibration(true)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
@@ -345,15 +376,15 @@ class OrderAlertService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_MONITOR_ID)
-            .setContentTitle("فريش فرايز - استقبال الطلبات")
-            .setContentText("مراقبة الطلبات الجديدة مفعّلة في الخلفية")
+            .setContentTitle("فريش فرايز - استقبال الطلبات والحجوزات")
+            .setContentText("مراقبة الطلبات والحجوزات الجديدة مفعّلة في الخلفية")
             .setSmallIcon(R.drawable.logo)
             .setContentIntent(pendingOpen)
             .setOngoing(true)
             .build()
     }
 
-    private fun updateAlertNotification(orderRef: String, customerName: String) {
+    private fun updateAlertNotification(orderRef: String, customerName: String, isReservation: Boolean) {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("stop_alarm_from_notification", true)
@@ -375,8 +406,15 @@ class OrderAlertService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (orderRef.isNotBlank()) "طلب جديد #$orderRef" else "طلب جديد في فريش فرايز!"
-        val text = if (customerName.isNotBlank()) "زبون: $customerName — اضغط لفتح الطلب" else "يوجد طلب جديد بانتظار الموافقة"
+        val prefixLabel = if (isReservation) "حجز جديد" else "طلب جديد"
+        val title = if (orderRef.isNotBlank()) "$prefixLabel #$orderRef" else "$prefixLabel في فريش فرايز!"
+        val text = if (customerName.isNotBlank()) {
+            "زبون: $customerName — اضغط للفتح"
+        } else if (isReservation) {
+            "يوجد حجز جديد بانتظار المتابعة"
+        } else {
+            "يوجد طلب جديد بانتظار الموافقة"
+        }
 
         val notification = NotificationCompat.Builder(this, CHANNEL_ALERT_ID)
             .setContentTitle(title)
