@@ -47,12 +47,20 @@ class OrderAlertService : Service() {
         private const val POLL_INTERVAL_MS = 6000L
         private const val CHIME_REPEAT_MS = 3500L
         private const val PREFS_NAME = "freshfries_alert_prefs"
+        private const val ACTIVITY_PREFS_NAME = "freshfries_activity_alert_prefs"
         private const val KEY_NOTIFIED_IDS = "notified_order_ids"
+        private const val KEY_ACTIVITY_NOTIFIED_IDS = "activity_notified_order_ids"
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    @Volatile
     private var isAlertRinging = false
+    @Volatile
     private var isPolling = false
+    @Volatile
+    private var isCheckingOrders = false
+    @Volatile
+    private var currentAudioTrack: AudioTrack? = null
 
     private val chimeRunnable = object : Runnable {
         override fun run() {
@@ -65,6 +73,7 @@ class OrderAlertService : Service() {
 
     private val backgroundPollRunnable = object : Runnable {
         override fun run() {
+            if (!isPolling) return
             checkNewOrdersInBackground()
             handler.postDelayed(this, POLL_INTERVAL_MS)
         }
@@ -104,6 +113,7 @@ class OrderAlertService : Service() {
             else -> {
                 if (!isPolling) {
                     isPolling = true
+                    handler.removeCallbacks(backgroundPollRunnable)
                     handler.post(backgroundPollRunnable)
                 }
             }
@@ -163,14 +173,42 @@ class OrderAlertService : Service() {
         handler.post(chimeRunnable)
     }
 
+    private fun releaseCurrentAudioTrack() {
+        try {
+            currentAudioTrack?.let { track ->
+                try {
+                    if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                        track.stop()
+                    }
+                } catch (_: Throwable) {
+                }
+                try {
+                    track.release()
+                } catch (_: Throwable) {
+                }
+            }
+        } catch (_: Throwable) {
+        } finally {
+            currentAudioTrack = null
+        }
+    }
+
     private fun stopRingingAlert() {
         isAlertRinging = false
         handler.removeCallbacks(chimeRunnable)
+        releaseCurrentAudioTrack()
+        try {
+            @Suppress("DEPRECATION")
+            val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            vibrator?.cancel()
+        } catch (_: Throwable) {
+        }
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(ALERT_NOTIFICATION_ID)
     }
 
     private fun vibrateOnce() {
+        if (!isAlertRinging) return
         try {
             @Suppress("DEPRECATION")
             val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
@@ -190,8 +228,12 @@ class OrderAlertService : Service() {
     }
 
     private fun playModernChime() {
+        if (!isAlertRinging) return
         Thread {
             try {
+                if (!isAlertRinging) return@Thread
+                releaseCurrentAudioTrack()
+
                 val sampleRate = 44100
                 val notesHz = listOf(523.25, 659.25, 783.99, 987.77)
                 val noteDurationSec = 0.16
@@ -261,17 +303,25 @@ class OrderAlertService : Service() {
                     )
                 }
 
+                currentAudioTrack = track
+                if (!isAlertRinging) {
+                    releaseCurrentAudioTrack()
+                    return@Thread
+                }
+
                 track.write(pcmData, 0, pcmData.size)
                 track.play()
                 Thread.sleep(((totalSamples * 1000L) / sampleRate) + 120L)
-                track.stop()
-                track.release()
+                releaseCurrentAudioTrack()
             } catch (_: Throwable) {
+                releaseCurrentAudioTrack()
             }
         }.start()
     }
 
     private fun checkNewOrdersInBackground() {
+        if (isCheckingOrders) return
+        isCheckingOrders = true
         Thread {
             var conn: HttpURLConnection? = null
             try {
@@ -299,7 +349,9 @@ class OrderAlertService : Service() {
                 }
 
                 val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val activityPrefs = getSharedPreferences(ACTIVITY_PREFS_NAME, Context.MODE_PRIVATE)
                 val notified = prefs.getStringSet(KEY_NOTIFIED_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
+                val activityNotified = activityPrefs.getStringSet(KEY_ACTIVITY_NOTIFIED_IDS, emptySet()).orEmpty()
                 val activeAlertableIds = mutableSetOf<String>()
 
                 var newestOrderRef = ""
@@ -318,12 +370,14 @@ class OrderAlertService : Service() {
 
                     if (isAlertableJsonObject(obj, status, isReservation)) {
                         activeAlertableIds.add(id)
-                        if (id !in notified) {
+                        if (id !in notified && id !in activityNotified) {
                             notified.add(id)
                             foundBrandNew = true
                             newestOrderRef = obj.optString("order_number", obj.optString("display_number", id)).trim()
                             newestCustomer = obj.optString("customer_name", obj.optString("name", "زبون")).trim()
                             newestIsReservation = isReservation
+                        } else if (id in activityNotified) {
+                            notified.add(id)
                         }
                     }
                 }
@@ -341,6 +395,7 @@ class OrderAlertService : Service() {
             } catch (_: Throwable) {
             } finally {
                 try { conn?.disconnect() } catch (_: Throwable) {}
+                isCheckingOrders = false
             }
         }.start()
     }
