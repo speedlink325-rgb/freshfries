@@ -1,18 +1,24 @@
 package com.freshfriesiq.orders
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.media.MediaPlayer
-import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.view.View
@@ -25,6 +31,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import org.json.JSONArray
@@ -40,8 +48,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.roundToLong
+import kotlin.math.sin
 
 enum class OrderFilterTab {
     ACTIVE,
@@ -275,6 +285,10 @@ class MainActivity : AppCompatActivity() {
     private val zoneExpandIntervalMs = 30000L
     private val maxSearchRadiusKm = 15
 
+    private val prefsName = "freshfries_alert_prefs"
+    private val keyNotifiedIds = "notified_order_ids"
+    private val notifiedOrderIds = mutableSetOf<String>()
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val allOrders = mutableListOf<OrderItem>()
     private val displayedOrders = mutableListOf<OrderItem>()
@@ -298,6 +312,15 @@ class MainActivity : AppCompatActivity() {
 
     @Volatile
     private var isFetching = false
+
+    private val alarmRepeatRunnable = object : Runnable {
+        override fun run() {
+            if (!isAlarmPlaying) return
+            playModernChimeTone()
+            vibrateForNewOrder()
+            mainHandler.postDelayed(this, 3500L)
+        }
+    }
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -348,6 +371,14 @@ class MainActivity : AppCompatActivity() {
                 stopContinuousAlarm()
             }
 
+            requestNotificationPermissionIfNeeded()
+            loadNotifiedOrderIds()
+            startBackgroundOrderMonitorService()
+
+            if (intent?.getBooleanExtra("stop_alarm_from_notification", false) == true) {
+                stopContinuousAlarm()
+            }
+
             updateTabUiState()
             tvStatus?.text = "جاري الاتصال بالسيرفر..."
         } catch (t: Throwable) {
@@ -355,9 +386,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("stop_alarm_from_notification", false)) {
+            stopContinuousAlarm()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         try {
+            loadNotifiedOrderIds()
             mainHandler.removeCallbacks(pollRunnable)
             mainHandler.postDelayed(pollRunnable, 800L)
         } catch (t: Throwable) {
@@ -376,6 +415,190 @@ class MainActivity : AppCompatActivity() {
         stopContinuousAlarm()
         adapter?.stopTicker()
         mainHandler.removeCallbacksAndMessages(null)
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    2026
+                )
+            }
+        }
+    }
+
+    private fun loadNotifiedOrderIds() {
+        val prefs = getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+        notifiedOrderIds.clear()
+        notifiedOrderIds.addAll(prefs.getStringSet(keyNotifiedIds, emptySet()).orEmpty())
+    }
+
+    private fun saveNotifiedOrderIds() {
+        getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet(keyNotifiedIds, notifiedOrderIds.toSet())
+            .apply()
+    }
+
+    private fun startBackgroundOrderMonitorService() {
+        try {
+            val intent = Intent(this, OrderAlertService::class.java).apply {
+                action = OrderAlertService.ACTION_START_MONITOR
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(this, intent)
+            } else {
+                startService(intent)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun triggerBackgroundAlert(order: OrderItem?) {
+        try {
+            val intent = Intent(this, OrderAlertService::class.java).apply {
+                action = OrderAlertService.ACTION_TRIGGER_ALERT
+                putExtra("order_ref", order?.displayNumber.orEmpty())
+                putExtra("customer_name", order?.customerName.orEmpty())
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(this, intent)
+            } else {
+                startService(intent)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun stopBackgroundAlert() {
+        try {
+            val intent = Intent(this, OrderAlertService::class.java).apply {
+                action = OrderAlertService.ACTION_STOP_ALERT
+            }
+            startService(intent)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun vibrateForNewOrder() {
+        try {
+            @Suppress("DEPRECATION")
+            val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 200, 100, 200), -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(350)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun playModernChimeTone() {
+        Thread {
+            try {
+                val sampleRate = 44100
+                val notesHz = listOf(523.25, 659.25, 783.99, 987.77) // C5 -> E5 -> G5 -> B5
+                val noteSamples = (sampleRate * 0.16).toInt()
+                val gapSamples = (sampleRate * 0.04).toInt()
+                val totalSamples = notesHz.size * (noteSamples + gapSamples)
+                val pcm = ShortArray(totalSamples)
+                var idx = 0
+
+                for (freq in notesHz) {
+                    for (i in 0 until noteSamples) {
+                        val t = i.toDouble() / sampleRate
+                        val p = i.toDouble() / noteSamples
+                        val env = when {
+                            p < 0.12 -> p / 0.12
+                            p > 0.70 -> ((1.0 - p) / 0.30).coerceAtLeast(0.0)
+                            else -> 1.0
+                        }
+                        val sample = ((sin(2.0 * PI * freq * t) + 0.25 * sin(4.0 * PI * freq * t)) * env * 0.45 * Short.MAX_VALUE).toInt()
+                        if (idx < pcm.size) pcm[idx++] = sample.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                    }
+                    for (g in 0 until gapSamples) {
+                        if (idx < pcm.size) pcm[idx++] = 0
+                    }
+                }
+
+                val minBuf = AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(pcm.size * 2)
+
+                val track = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(minBuf)
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .build()
+                } else {
+                    @Suppress("DEPRECATION")
+                    AudioTrack(
+                        AudioManager.STREAM_ALARM,
+                        sampleRate,
+                        AudioFormat.CHANNEL_OUT_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        minBuf,
+                        AudioTrack.MODE_STATIC
+                    )
+                }
+
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                Thread.sleep(((totalSamples * 1000L) / sampleRate) + 120L)
+                track.stop()
+                track.release()
+            } catch (_: Throwable) {
+            }
+        }.start()
+    }
+
+    private fun startContinuousAlarm(latestOrder: OrderItem? = null) {
+        if (!isAlarmPlaying) {
+            isAlarmPlaying = true
+            btnStopAlarm?.visibility = View.VISIBLE
+            mainHandler.removeCallbacks(alarmRepeatRunnable)
+            mainHandler.post(alarmRepeatRunnable)
+        }
+        triggerBackgroundAlert(latestOrder)
+    }
+
+    private fun stopContinuousAlarm() {
+        isAlarmPlaying = false
+        mainHandler.removeCallbacks(alarmRepeatRunnable)
+        try {
+            mediaPlayer?.let { mp ->
+                if (mp.isPlaying) mp.stop()
+                mp.reset()
+                mp.release()
+            }
+        } catch (_: Throwable) {
+        } finally {
+            mediaPlayer = null
+            btnStopAlarm?.visibility = View.GONE
+        }
+        stopBackgroundAlert()
     }
 
     private fun isOrderAcceptedByDriver(order: OrderItem): Boolean {
@@ -1185,66 +1408,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun startContinuousAlarm() {
-        try {
-            if (isAlarmPlaying && mediaPlayer != null) return
-
-            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-
-            val mp = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                setDataSource(this@MainActivity, alarmUri)
-                isLooping = true
-                prepare()
-                start()
-            }
-
-            mediaPlayer = mp
-            isAlarmPlaying = true
-            btnStopAlarm?.visibility = View.VISIBLE
-        } catch (_: Throwable) {
-            try {
-                val fallbackUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                val mp = MediaPlayer().apply {
-                    @Suppress("DEPRECATION")
-                    setAudioStreamType(AudioManager.STREAM_ALARM)
-                    setDataSource(this@MainActivity, fallbackUri)
-                    isLooping = true
-                    prepare()
-                    start()
-                }
-                mediaPlayer = mp
-                isAlarmPlaying = true
-                btnStopAlarm?.visibility = View.VISIBLE
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    private fun stopContinuousAlarm() {
-        try {
-            mediaPlayer?.let { mp ->
-                if (mp.isPlaying) {
-                    mp.stop()
-                }
-                mp.reset()
-                mp.release()
-            }
-        } catch (_: Throwable) {
-        } finally {
-            mediaPlayer = null
-            isAlarmPlaying = false
-            btnStopAlarm?.visibility = View.GONE
-        }
-    }
-
     private fun fetchPendingOrders() {
         if (isFetching) return
         isFetching = true
@@ -1290,15 +1453,17 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val parsedOrders = parseOrdersJson(trimmed)
-                val currentPendingIds = parsedOrders
-                    .filter {
-                        val norm = OrderStatusHelper.normalize(it.status)
-                        it.id !in locallyCompletedIds && norm in setOf("pending", "new", "waiting")
-                    }
-                    .map { it.id }
-                    .toSet()
+                val pendingOrders = parsedOrders.filter {
+                    val norm = OrderStatusHelper.normalize(it.status)
+                    it.id !in locallyCompletedIds && norm in setOf("pending", "new", "waiting")
+                }
+                val currentPendingIds = pendingOrders.map { it.id }.toSet()
+                val brandNewOrders = pendingOrders.filter { it.id !in notifiedOrderIds }
 
-                val hasBrandNewPending = currentPendingIds.any { it !in knownPendingIds }
+                if (brandNewOrders.isNotEmpty()) {
+                    notifiedOrderIds.addAll(brandNewOrders.map { it.id })
+                    saveNotifiedOrderIds()
+                }
                 knownPendingIds = currentPendingIds
 
                 mainHandler.post {
@@ -1422,8 +1587,8 @@ class MainActivity : AppCompatActivity() {
                     updateTabUiState()
                     refreshDisplayedOrders()
 
-                    if (hasBrandNewPending) {
-                        startContinuousAlarm()
+                    if (brandNewOrders.isNotEmpty()) {
+                        startContinuousAlarm(brandNewOrders.first())
                     } else if (currentPendingIds.isEmpty() && isAlarmPlaying) {
                         stopContinuousAlarm()
                     }
@@ -1576,6 +1741,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateOrderStatus(orderId: String, newStatus: String) {
         if (orderId.isBlank()) return
+
+        notifiedOrderIds.add(orderId)
+        saveNotifiedOrderIds()
 
         if (newStatus == "preparing" || newStatus == "cancelled") {
             stopContinuousAlarm()
