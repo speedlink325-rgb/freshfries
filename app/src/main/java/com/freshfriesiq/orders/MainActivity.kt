@@ -307,7 +307,7 @@ class MainActivity : AppCompatActivity() {
     private val assignDriverUrl = "https://tawsila-iq.com/api_assign_driver.php"
     private val apiKey = "speedlink147147"
     private val defaultStoreId = "44"
-    private val pollIntervalMs = 5000L
+    private val pollIntervalMs = 6000L
     private val zoneExpandIntervalMs = 30000L
     private val maxSearchRadiusKm = 15
 
@@ -335,6 +335,7 @@ class MainActivity : AppCompatActivity() {
     private var mediaPlayer: MediaPlayer? = null
     private var isAlarmPlaying = false
     private var knownPendingIds = setOf<String>()
+    private var consecutiveFetchErrors = 0
 
     @Volatile
     private var isFetching = false
@@ -383,6 +384,7 @@ class MainActivity : AppCompatActivity() {
                 onWhatsAppClick = { order -> openWhatsAppChat(order) },
                 onConfirmClick = { order -> updateOrderStatus(order.id, "preparing") },
                 onReadyClick = { order -> updateOrderStatus(order.id, "ready") },
+                onCompleteClick = { order -> updateOrderStatus(order.id, "completed") },
                 onCancelClick = { order -> updateOrderStatus(order.id, "cancelled") },
                 onAssignDriverClick = { order -> startNearestDriverDispatch(order) },
                 onPrintClick = { order -> printThermalReceipt(order) }
@@ -707,8 +709,8 @@ class MainActivity : AppCompatActivity() {
                 conn = (URL(assignDriverUrl).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     doOutput = true
-                    connectTimeout = 8000
-                    readTimeout = 8000
+                    connectTimeout = 12000
+                    readTimeout = 15000
                     setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
                 }
 
@@ -1209,7 +1211,8 @@ class MainActivity : AppCompatActivity() {
                     builder.setNegativeButton("جاهز") { _, _ -> updateOrderStatus(order.id, "ready") }
                 }
                 OrderStatusHelper.isPickedUpOrDelivery(order.status) || OrderStatusHelper.normalize(order.status) == "ready" -> {
-                    builder.setPositiveButton("طباعة") { _, _ -> printThermalReceipt(order) }
+                    builder.setPositiveButton("تم التسليم للزبون") { _, _ -> updateOrderStatus(order.id, "completed") }
+                    builder.setNegativeButton("طباعة") { _, _ -> printThermalReceipt(order) }
                 }
                 OrderStatusHelper.isCompleted(order.status) -> {
                     builder.setPositiveButton("طباعة") { _, _ -> printThermalReceipt(order) }
@@ -1478,8 +1481,8 @@ class MainActivity : AppCompatActivity() {
                 val url = URL(urlString)
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
-                    connectTimeout = 8000
-                    readTimeout = 8000
+                    connectTimeout = 15000
+                    readTimeout = 20000
                     setRequestProperty("Accept", "application/json")
                 }
 
@@ -1490,9 +1493,14 @@ class MainActivity : AppCompatActivity() {
                 } ?: ""
 
                 if (responseCode !in 200..299) {
+                    consecutiveFetchErrors++
                     mainHandler.post {
                         if (!isFinishing && !isDestroyed) {
-                            tvStatus?.text = "خطأ HTTP $responseCode من السيرفر"
+                            tvStatus?.text = if (consecutiveFetchErrors >= 3) {
+                                "خطأ HTTP $responseCode من السيرفر"
+                            } else {
+                                "إعادة تحديث الطلبات..."
+                            }
                         }
                     }
                     return@Thread
@@ -1500,14 +1508,20 @@ class MainActivity : AppCompatActivity() {
 
                 val trimmed = rawBody.trim()
                 if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+                    consecutiveFetchErrors++
                     mainHandler.post {
                         if (!isFinishing && !isDestroyed) {
-                            tvStatus?.text = "استجابة غير متوقعة من السيرفر"
+                            tvStatus?.text = if (consecutiveFetchErrors >= 3) {
+                                "استجابة غير متوقعة من السيرفر"
+                            } else {
+                                "إعادة تحديث الطلبات..."
+                            }
                         }
                     }
                     return@Thread
                 }
 
+                consecutiveFetchErrors = 0
                 val parsedOrders = parseOrdersJson(trimmed)
                 val pendingOrders = parsedOrders.filter {
                     val norm = OrderStatusHelper.normalize(it.status)
@@ -1668,9 +1682,15 @@ class MainActivity : AppCompatActivity() {
                     tvStatus?.text = "متصل | نشطة: $activeCount | مكتملة: $completedCount (${currentBaghdadTimestamp()})"
                 }
             } catch (t: Throwable) {
+                consecutiveFetchErrors++
                 mainHandler.post {
                     if (!isFinishing && !isDestroyed) {
-                        tvStatus?.text = "تعذر الاتصال بالسيرفر: ${t.message}"
+                        val reason = t.message.orEmpty()
+                        tvStatus?.text = if (consecutiveFetchErrors >= 3) {
+                            "تعذر الاتصال بالسيرفر: $reason"
+                        } else {
+                            "جاري إعادة الاتصال بالسيرفر..."
+                        }
                     }
                 }
             } finally {
@@ -1821,7 +1841,7 @@ class MainActivity : AppCompatActivity() {
         notifiedOrderIds.add(orderId)
         saveNotifiedOrderIds()
 
-        if (newStatus == "preparing" || newStatus == "cancelled") {
+        if (newStatus == "preparing" || newStatus == "cancelled" || newStatus == "completed" || newStatus == "delivered") {
             stopContinuousAlarm()
         }
         if (OrderStatusHelper.isTerminal(newStatus)) {
@@ -1830,7 +1850,7 @@ class MainActivity : AppCompatActivity() {
 
         val nowStr = currentBaghdadTimestamp()
         val nowMs = System.currentTimeMillis()
-        recentStatusOverrides[orderId] = newStatus to (nowMs + 12_000L)
+        recentStatusOverrides[orderId] = newStatus to (nowMs + 15_000L)
 
         if (newStatus == "completed" || newStatus == "delivered") {
             locallyCompletedIds.add(orderId)
@@ -1863,8 +1883,8 @@ class MainActivity : AppCompatActivity() {
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     doOutput = true
-                    connectTimeout = 8000
-                    readTimeout = 8000
+                    connectTimeout = 15000
+                    readTimeout = 20000
                     setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
                 }
 
@@ -1909,8 +1929,8 @@ class MainActivity : AppCompatActivity() {
                     if (isSuccess) {
                         val label = when (newStatus) {
                             "preparing" -> "تم قبول طلبك وجاري التحضير"
-                            "ready" -> "انتظار استلام السائق طلبك"
-                            "completed", "delivered" -> "مكتمل"
+                            "ready" -> "جاهز - بانتظار التسليم للزبون"
+                            "completed", "delivered" -> "تم التسليم للزبون - مكتمل"
                             "cancelled" -> "تم الرفض"
                             else -> "تم تحديث حالة الطلب"
                         }
