@@ -290,6 +290,12 @@ class OrdersAdapter(
             "تعيين سائق"
         }
 
+        holder.btnComplete.text = when {
+            isReservation -> "تم تسليم طلب الحجز للزبون"
+            acceptedDriver -> "تم تسليم للزبون"
+            else -> "تم تسليم للمندوب خارجي"
+        }
+
         holder.tvOrderTiming.textSize = 14.5f
         if (completedOrder) {
             holder.tvOrderTiming.text = formatPreparationDuration(order)
