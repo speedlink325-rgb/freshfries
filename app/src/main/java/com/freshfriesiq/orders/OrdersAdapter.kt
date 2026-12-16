@@ -40,7 +40,11 @@ class OrdersAdapter(
             val nowMillis = System.currentTimeMillis()
             activeHolders.forEach { holder ->
                 val boundOrder = holder.currentOrder
-                if (boundOrder != null && !isOrderCompleted(boundOrder) && !OrderStatusHelper.isTerminal(boundOrder.status)) {
+                if (
+                    boundOrder != null &&
+                    !isOrderCompleted(boundOrder) &&
+                    !OrderStatusHelper.isTerminal(boundOrder.status)
+                ) {
                     holder.tvOrderTiming.text = formatElapsedSinceArrival(boundOrder, nowMillis)
                 }
             }
@@ -296,27 +300,40 @@ class OrdersAdapter(
             else -> "تم تسليم للمندوب خارجي"
         }
 
+        val nowMs = System.currentTimeMillis()
         holder.tvOrderTiming.textSize = 14.5f
-        if (completedOrder) {
-            holder.tvOrderTiming.text = formatPreparationDuration(order)
-            holder.tvOrderTiming.setTextColor(Color.parseColor("#166534"))
-        } else if (OrderStatusHelper.isCancelled(normalizedStatus)) {
-            holder.tvOrderTiming.text = formatElapsedSinceArrival(order, System.currentTimeMillis())
-            holder.tvOrderTiming.setTextColor(Color.parseColor("#991B1B"))
-        } else {
-            holder.tvOrderTiming.text = formatElapsedSinceArrival(order, System.currentTimeMillis())
-            holder.tvOrderTiming.setTextColor(Color.parseColor("#7F3E98"))
+        when {
+            completedOrder -> {
+                holder.tvOrderTiming.text = formatPreparationDuration(order, nowMs)
+                holder.tvOrderTiming.setTextColor(Color.parseColor("#166534"))
+            }
+            OrderStatusHelper.isCancelled(normalizedStatus) -> {
+                holder.tvOrderTiming.text = formatElapsedSinceArrival(order, nowMs)
+                holder.tvOrderTiming.setTextColor(Color.parseColor("#991B1B"))
+            }
+            else -> {
+                holder.tvOrderTiming.text = formatElapsedSinceArrival(order, nowMs)
+                holder.tvOrderTiming.setTextColor(Color.parseColor("#7F3E98"))
+            }
         }
 
         holder.tvOrderDetails.textSize = 16.5f
         holder.tvOrderDetails.setLineSpacing(8f, 1.2f)
         holder.tvOrderDetails.text = extractSummaryLines(order)
 
-        holder.btnViewOrder.setOnClickListener { onViewClick(order) }
+        holder.btnViewOrder.setOnClickListener {
+            holder.currentOrder?.let(onViewClick)
+        }
         if (!isReservation && mapsUrl.isNotBlank()) {
             holder.btnViewOrder.setOnLongClickListener {
-                openLocationLink(holder.itemView.context, mapsUrl)
-                true
+                val cur = holder.currentOrder ?: return@setOnLongClickListener false
+                val curUrl = resolveMapsUrl(cur)
+                if (curUrl.isNotBlank()) {
+                    openLocationLink(holder.itemView.context, curUrl)
+                    true
+                } else {
+                    false
+                }
             }
         } else {
             holder.btnViewOrder.setOnLongClickListener(null)
@@ -324,22 +341,34 @@ class OrdersAdapter(
 
         if (order.phone.isNotBlank()) {
             holder.btnWhatsApp.visibility = View.VISIBLE
-            holder.btnWhatsApp.setOnClickListener { onWhatsAppClick(order) }
+            holder.btnWhatsApp.setOnClickListener {
+                holder.currentOrder?.let(onWhatsAppClick)
+            }
         } else {
             holder.btnWhatsApp.visibility = View.GONE
+            holder.btnWhatsApp.setOnClickListener(null)
         }
 
         if (!isReservation && mapsUrl.isNotBlank()) {
             holder.btnMap.visibility = View.VISIBLE
-            holder.btnMap.setOnClickListener { openLocationLink(holder.itemView.context, mapsUrl) }
+            holder.btnMap.setOnClickListener {
+                holder.currentOrder?.let { cur ->
+                    val curUrl = resolveMapsUrl(cur)
+                    if (curUrl.isNotBlank()) openLocationLink(holder.itemView.context, curUrl)
+                }
+            }
         } else {
             holder.btnMap.visibility = View.GONE
+            holder.btnMap.setOnClickListener(null)
         }
 
         if (!isReservation && driverTrackUrl.isNotBlank()) {
             holder.btnTrackDriver.visibility = View.VISIBLE
             holder.btnTrackDriver.setOnClickListener {
-                openLocationLink(holder.itemView.context, driverTrackUrl)
+                holder.currentOrder?.let { cur ->
+                    val curTrackUrl = resolveDriverTrackUrl(cur)
+                    if (curTrackUrl.isNotBlank()) openLocationLink(holder.itemView.context, curTrackUrl)
+                }
             }
         } else {
             holder.btnTrackDriver.visibility = View.GONE
@@ -398,12 +427,12 @@ class OrdersAdapter(
             }
         }
 
-        holder.btnConfirm.setOnClickListener { onConfirmClick(order) }
-        holder.btnReady.setOnClickListener { onReadyClick(order) }
-        holder.btnComplete.setOnClickListener { onCompleteClick(order) }
-        holder.btnCancel.setOnClickListener { onCancelClick(order) }
-        holder.btnAssignDriver.setOnClickListener { onAssignDriverClick(order) }
-        holder.btnPrint.setOnClickListener { onPrintClick(order) }
+        holder.btnConfirm.setOnClickListener { holder.currentOrder?.let(onConfirmClick) }
+        holder.btnReady.setOnClickListener { holder.currentOrder?.let(onReadyClick) }
+        holder.btnComplete.setOnClickListener { holder.currentOrder?.let(onCompleteClick) }
+        holder.btnCancel.setOnClickListener { holder.currentOrder?.let(onCancelClick) }
+        holder.btnAssignDriver.setOnClickListener { holder.currentOrder?.let(onAssignDriverClick) }
+        holder.btnPrint.setOnClickListener { holder.currentOrder?.let(onPrintClick) }
     }
 
     override fun getItemCount(): Int = orders.size
@@ -416,8 +445,7 @@ class OrdersAdapter(
         return "منذ ${formatDurationArabic(diffSeconds)}"
     }
 
-    private fun formatPreparationDuration(order: OrderItem): String {
-        val nowMillis = System.currentTimeMillis()
+    private fun formatPreparationDuration(order: OrderItem, nowMillis: Long): String {
         val startMillis = parseOrderTimestamp(order.acceptedAt, nowMillis)
             ?: parseOrderTimestamp(order.orderDateTime, nowMillis)
         val endMillis = parseOrderTimestamp(order.completedAt, nowMillis)
