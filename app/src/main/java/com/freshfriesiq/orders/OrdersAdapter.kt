@@ -113,6 +113,7 @@ class OrdersAdapter(
     }
 
     private fun isPickedUpState(order: OrderItem): Boolean {
+        if (OrderStatusHelper.isReservation(order)) return false
         val disp = OrderStatusHelper.normalize(order.dispatchStatus)
         val st = OrderStatusHelper.normalize(order.status)
         return OrderStatusHelper.isPickedUpOrDelivery(st) ||
@@ -120,6 +121,7 @@ class OrdersAdapter(
     }
 
     private fun isDriverAccepted(order: OrderItem): Boolean {
+        if (OrderStatusHelper.isReservation(order)) return false
         val disp = OrderStatusHelper.normalize(order.dispatchStatus)
         val st = OrderStatusHelper.normalize(order.status)
         return disp in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
@@ -129,7 +131,7 @@ class OrdersAdapter(
     }
 
     private fun resolveDriverTrackUrl(order: OrderItem): String {
-        if (!isDriverAccepted(order)) return ""
+        if (OrderStatusHelper.isReservation(order) || !isDriverAccepted(order)) return ""
         if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
             return "https://www.google.com/maps/search/?api=1&query=${order.driverLat.trim()},${order.driverLng.trim()}"
         }
@@ -151,6 +153,7 @@ class OrdersAdapter(
     }
 
     private fun extractSummaryLines(order: OrderItem): String {
+        val isReservation = OrderStatusHelper.isReservation(order)
         var addressLine = ""
         val addressPrefixes = listOf("العنوان", "عنوان", "المنطقة", "منطقة", "الشارع", "شارع")
 
@@ -171,11 +174,12 @@ class OrdersAdapter(
         val billing = OrderBillingHelper.computeBilling(order)
 
         return buildString {
+            if (isReservation) append("نوع الطلب: حجز\n")
             if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
-            if (addressLine.isNotBlank()) append("$addressLine\n")
+            if (!isReservation && addressLine.isNotBlank()) append("$addressLine\n")
             append("حساب الطلبات: ${OrderBillingHelper.formatIqd(billing.itemsSubtotal)}\n")
             if (billing.discountAmount > 0L) append("الخصم: -${OrderBillingHelper.formatIqd(billing.discountAmount)}\n")
-            if (billing.deliveryFee > 0L) append("أجرة التوصيل: ${OrderBillingHelper.formatIqd(billing.deliveryFee)}\n")
+            if (!isReservation && billing.deliveryFee > 0L) append("أجرة التوصيل: ${OrderBillingHelper.formatIqd(billing.deliveryFee)}\n")
             append("المجموع النهائي: ${OrderBillingHelper.formatIqd(billing.finalTotal)}")
         }.trim()
     }
@@ -183,6 +187,7 @@ class OrdersAdapter(
     override fun onBindViewHolder(holder: OrderViewHolder, position: Int) {
         val order = orders[position]
         holder.currentOrder = order
+        val isReservation = OrderStatusHelper.isReservation(order)
         val normalizedStatus = OrderStatusHelper.normalize(order.status)
         val normalizedDispatch = OrderStatusHelper.normalize(order.dispatchStatus)
         val mapsUrl = resolveMapsUrl(order)
@@ -190,10 +195,14 @@ class OrdersAdapter(
         val isPickedUpStatus = isPickedUpState(order)
 
         holder.tvOrderHeader.textSize = 18.5f
-        holder.tvOrderHeader.text = "طلب #${order.displayNumber} -${order.customerName}"
+        holder.tvOrderHeader.text = if (isReservation) {
+            "طلب #${order.displayNumber} - ${order.customerName} (حجز)"
+        } else {
+            "طلب #${order.displayNumber} -${order.customerName}"
+        }
 
         val statusInfo = when {
-            OrderStatusHelper.isCompleted(normalizedStatus) || normalizedDispatch == "delivered" -> Triple(
+            OrderStatusHelper.isCompleted(normalizedStatus) || (!isReservation && normalizedDispatch == "delivered") -> Triple(
                 "مكتمل",
                 Color.parseColor("#166534"),
                 Color.parseColor("#DCFCE7")
@@ -204,12 +213,12 @@ class OrdersAdapter(
                 Color.parseColor("#E0F2FE")
             )
             normalizedStatus == "ready" -> Triple(
-                "انتظار استلام السائق طلبك",
+                if (isReservation) "الحجز جاهز" else "انتظار استلام السائق طلبك",
                 Color.parseColor("#7A4F01"),
                 Color.parseColor("#FEF3C7")
             )
             OrderStatusHelper.isPreparing(normalizedStatus) -> Triple(
-                "تم قبول طلبك وجاري التحضير",
+                if (isReservation) "تم تأكيد الحجز وجاري التحضير" else "تم قبول طلبك وجاري التحضير",
                 Color.parseColor("#1E3A8A"),
                 Color.parseColor("#DBEAFE")
             )
@@ -231,8 +240,9 @@ class OrdersAdapter(
         holder.tvOrderStatusBadge.setBackgroundColor(statusInfo.third)
         holder.tvOrderStatusBadge.setPadding(16, 6, 16, 6)
 
-        val acceptedDriver = isDriverAccepted(order)
-        val isSearchingDriver = !acceptedDriver &&
+        val acceptedDriver = !isReservation && isDriverAccepted(order)
+        val isSearchingDriver = !isReservation &&
+            !acceptedDriver &&
             !OrderStatusHelper.isTerminal(normalizedStatus) &&
             !isPickedUpStatus &&
             normalizedDispatch in setOf("searching", "offered")
@@ -293,7 +303,7 @@ class OrdersAdapter(
             holder.btnWhatsApp.visibility = View.GONE
         }
 
-        if (mapsUrl.isNotBlank()) {
+        if (!isReservation && mapsUrl.isNotBlank()) {
             holder.btnMap.visibility = View.VISIBLE
             holder.btnMap.setOnClickListener { openLocationLink(holder.itemView.context, mapsUrl) }
         } else {
@@ -310,7 +320,8 @@ class OrdersAdapter(
             holder.btnTrackDriver.setOnClickListener(null)
         }
 
-        val canAssignDriver = !acceptedDriver &&
+        val canAssignDriver = !isReservation &&
+            !acceptedDriver &&
             !OrderStatusHelper.isCompleted(normalizedStatus) &&
             !OrderStatusHelper.isCancelled(normalizedStatus) &&
             !isPickedUpStatus &&
@@ -318,7 +329,7 @@ class OrdersAdapter(
                 normalizedStatus in setOf("pending", "new", "waiting", "ready"))
 
         when {
-            OrderStatusHelper.isCompleted(normalizedStatus) || normalizedDispatch == "delivered" -> {
+            OrderStatusHelper.isCompleted(normalizedStatus) || (!isReservation && normalizedDispatch == "delivered") -> {
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
                 holder.btnReady.visibility = View.GONE
