@@ -40,7 +40,7 @@ class OrdersAdapter(
             val nowMillis = System.currentTimeMillis()
             activeHolders.forEach { holder ->
                 val boundOrder = holder.currentOrder
-                if (boundOrder != null && !OrderStatusHelper.isTerminal(boundOrder.status)) {
+                if (boundOrder != null && !isOrderCompleted(boundOrder) && !OrderStatusHelper.isTerminal(boundOrder.status)) {
                     holder.tvOrderTiming.text = formatElapsedSinceArrival(boundOrder, nowMillis)
                 }
             }
@@ -92,6 +92,21 @@ class OrdersAdapter(
         activeHolders.remove(holder)
     }
 
+    override fun onViewRecycled(holder: OrderViewHolder) {
+        super.onViewRecycled(holder)
+        activeHolders.remove(holder)
+        holder.currentOrder = null
+    }
+
+    private fun isOrderCompleted(order: OrderItem): Boolean {
+        val isReservation = OrderStatusHelper.isReservation(order)
+        val normalizedStatus = OrderStatusHelper.normalize(order.status)
+        val normalizedDispatch = OrderStatusHelper.normalize(order.dispatchStatus)
+        return OrderStatusHelper.isCompleted(normalizedStatus) ||
+            (!isReservation && normalizedDispatch == "delivered") ||
+            order.completedAt.isNotBlank()
+    }
+
     private fun resolveMapsUrl(order: OrderItem): String {
         if (order.locationUrl.isNotBlank() && order.locationUrl.startsWith("http", ignoreCase = true)) {
             return order.locationUrl.trim()
@@ -115,7 +130,7 @@ class OrdersAdapter(
     }
 
     private fun isPickedUpState(order: OrderItem): Boolean {
-        if (OrderStatusHelper.isReservation(order)) return false
+        if (OrderStatusHelper.isReservation(order) || isOrderCompleted(order)) return false
         val disp = OrderStatusHelper.normalize(order.dispatchStatus)
         val st = OrderStatusHelper.normalize(order.status)
         return OrderStatusHelper.isPickedUpOrDelivery(st) ||
@@ -133,7 +148,7 @@ class OrdersAdapter(
     }
 
     private fun resolveDriverTrackUrl(order: OrderItem): String {
-        if (OrderStatusHelper.isReservation(order) || !isDriverAccepted(order)) return ""
+        if (OrderStatusHelper.isReservation(order) || isOrderCompleted(order) || !isDriverAccepted(order)) return ""
         if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
             return "https://www.google.com/maps/search/?api=1&query=${order.driverLat.trim()},${order.driverLng.trim()}"
         }
@@ -189,11 +204,12 @@ class OrdersAdapter(
         val order = orders[position]
         holder.currentOrder = order
         val isReservation = OrderStatusHelper.isReservation(order)
-        val normalizedStatus = OrderStatusHelper.normalize(order.status)
-        val normalizedDispatch = OrderStatusHelper.normalize(order.dispatchStatus)
+        val completedOrder = isOrderCompleted(order)
+        val normalizedStatus = if (completedOrder) "delivered" else OrderStatusHelper.normalize(order.status)
+        val normalizedDispatch = if (completedOrder) "delivered" else OrderStatusHelper.normalize(order.dispatchStatus)
         val mapsUrl = resolveMapsUrl(order)
         val driverTrackUrl = resolveDriverTrackUrl(order)
-        val isPickedUpStatus = isPickedUpState(order)
+        val isPickedUpStatus = !completedOrder && isPickedUpState(order)
 
         holder.tvOrderHeader.textSize = 18.5f
         holder.tvOrderHeader.text = if (isReservation) {
@@ -203,7 +219,7 @@ class OrdersAdapter(
         }
 
         val statusInfo = when {
-            OrderStatusHelper.isCompleted(normalizedStatus) || (!isReservation && normalizedDispatch == "delivered") -> Triple(
+            completedOrder -> Triple(
                 "مكتمل",
                 Color.parseColor("#166534"),
                 Color.parseColor("#DCFCE7")
@@ -243,6 +259,7 @@ class OrdersAdapter(
 
         val acceptedDriver = !isReservation && isDriverAccepted(order)
         val isSearchingDriver = !isReservation &&
+            !completedOrder &&
             !acceptedDriver &&
             !OrderStatusHelper.isTerminal(normalizedStatus) &&
             !isPickedUpStatus &&
@@ -272,7 +289,7 @@ class OrdersAdapter(
         }
 
         holder.tvOrderTiming.textSize = 14.5f
-        if (OrderStatusHelper.isCompleted(normalizedStatus)) {
+        if (completedOrder) {
             holder.tvOrderTiming.text = formatPreparationDuration(order)
             holder.tvOrderTiming.setTextColor(Color.parseColor("#166534"))
         } else if (OrderStatusHelper.isCancelled(normalizedStatus)) {
@@ -322,6 +339,7 @@ class OrdersAdapter(
         }
 
         val canAssignDriver = !isReservation &&
+            !completedOrder &&
             !acceptedDriver &&
             !OrderStatusHelper.isCompleted(normalizedStatus) &&
             !OrderStatusHelper.isCancelled(normalizedStatus) &&
@@ -330,7 +348,7 @@ class OrdersAdapter(
                 normalizedStatus in setOf("pending", "new", "waiting", "ready"))
 
         when {
-            OrderStatusHelper.isCompleted(normalizedStatus) || (!isReservation && normalizedDispatch == "delivered") -> {
+            completedOrder -> {
                 holder.btnConfirm.visibility = View.GONE
                 holder.btnCancel.visibility = View.GONE
                 holder.btnReady.visibility = View.GONE
