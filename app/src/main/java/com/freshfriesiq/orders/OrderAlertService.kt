@@ -121,8 +121,12 @@ class OrderAlertService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun isAlertableJsonObject(obj: JSONObject, status: String, isReservation: Boolean): Boolean {
+        val completedAt = obj.optString("completed_at", obj.optString("delivered_at", "")).trim()
+        if (completedAt.isNotEmpty() && completedAt != "0000-00-00 00:00:00") return false
+
         val terminalStatuses = setOf(
-            "completed", "done", "delivered", "cancelled", "canceled", "rejected", "refused"
+            "completed", "done", "delivered", "finished", "fulfilled",
+            "cancelled", "canceled", "rejected", "refused"
         )
         if (status in terminalStatuses) return false
         if (status in setOf("pending", "new", "waiting")) return true
@@ -140,9 +144,14 @@ class OrderAlertService : Service() {
         ).lowercase(Locale.ROOT).trim()
         val notes = obj.optString("notes", obj.optString("order_notes", "")).lowercase(Locale.ROOT)
         val details = obj.optString("details", obj.optString("order_details", "")).lowercase(Locale.ROOT)
-        val keywords = listOf("reservation", "booking", "book", "pickup", "pick_up", "حجز")
+        val address = obj.optString("address", "").lowercase(Locale.ROOT)
+        val keywords = listOf("reservation", "booking", "book", "pickup", "pick_up", "takeaway", "take_away", "dine_in", "حجز")
         return keywords.any { kw ->
-            orderType == kw || orderType.contains(kw) || notes.contains(kw) || details.contains(kw)
+            orderType == kw ||
+                orderType.contains(kw) ||
+                notes.contains(kw) ||
+                details.contains(kw) ||
+                address.contains(kw)
         }
     }
 
@@ -319,7 +328,6 @@ class OrderAlertService : Service() {
                     }
                 }
 
-                // إزالة المعرفات التي خرجت من الحالة النشطة/المعلّقة حتى لا تبقى عالقة للأبد
                 notified.retainAll(activeAlertableIds)
                 prefs.edit().putStringSet(KEY_NOTIFIED_IDS, notified).apply()
 
