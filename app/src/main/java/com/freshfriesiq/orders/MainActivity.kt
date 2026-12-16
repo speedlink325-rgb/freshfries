@@ -85,7 +85,8 @@ data class OrderItem(
     val deliveryFee: Long? = null,
     val finalTotalAmount: Long? = null,
     val trackingCode: String = "",
-    val searchRadiusKm: Int = 1
+    val searchRadiusKm: Int = 1,
+    val orderType: String = ""
 )
 
 object OrderStatusHelper {
@@ -99,8 +100,28 @@ object OrderStatusHelper {
     private val cancelledStatuses = setOf(
         "cancelled", "canceled", "rejected", "refused"
     )
+    private val reservationKeywords = setOf(
+        "reservation", "booking", "book", "pickup", "pick_up", "takeaway", "take_away", "dine_in", "حجز"
+    )
 
     fun normalize(status: String): String = status.lowercase(Locale.ROOT).trim()
+
+    fun isReservation(order: OrderItem): Boolean {
+        val rawType = normalize(order.orderType)
+        if (rawType.isNotEmpty() && reservationKeywords.any { rawType == it || rawType.contains(it) }) {
+            return true
+        }
+        val detailsLower = normalize(order.details)
+        if (
+            detailsLower.contains("نوع الطلب: حجز") ||
+            detailsLower.contains("نوع الطلب : حجز") ||
+            detailsLower.contains("نوع الطلب：حجز") ||
+            Regex("""(?:^|\s)حجز(?:\s|$|[:：])""").containsMatchIn(order.details)
+        ) {
+            return true
+        }
+        return false
+    }
 
     fun isPreparing(status: String): Boolean =
         normalize(status) in setOf("accepted", "confirmed", "preparing", "cooking")
@@ -225,15 +246,20 @@ object OrderBillingHelper {
     )
 
     fun computeBilling(order: OrderItem): ComputedBilling {
+        val isReservation = OrderStatusHelper.isReservation(order)
         val lines = order.details.lines()
 
         val parsedDiscount = (order.couponDiscount
             ?: extractNumberFromLines(lines, listOf("الخصم", "خصم الكوبون", "قيمة الخصم"))
             ?: 0L).coerceAtLeast(0L)
 
-        val parsedDelivery = (order.deliveryFee
-            ?: extractNumberFromLines(lines, listOf("أجرة التوصيل", "اجرة التوصيل", "التوصيل", "كروة التوصيل", "الكروة"))
-            ?: 0L).coerceAtLeast(0L)
+        val parsedDelivery = if (isReservation) {
+            0L
+        } else {
+            (order.deliveryFee
+                ?: extractNumberFromLines(lines, listOf("أجرة التوصيل", "اجرة التوصيل", "التوصيل", "كروة التوصيل", "الكروة"))
+                ?: 0L).coerceAtLeast(0L)
+        }
 
         val explicitSubtotal = order.itemsSubtotal
             ?: extractNumberFromLines(lines, listOf("قيمة الطلب (الأصناف)", "قيمة الطلب", "مجموع الأصناف", "مجموع الاصناف", "المجموع الفرعي"))
@@ -602,6 +628,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun isOrderAcceptedByDriver(order: OrderItem): Boolean {
+        if (OrderStatusHelper.isReservation(order)) return false
         val disp = OrderStatusHelper.normalize(order.dispatchStatus)
         val st = OrderStatusHelper.normalize(order.status)
         return disp in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
@@ -623,6 +650,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun startNearestDriverDispatch(order: OrderItem) {
         if (isFinishing || isDestroyed) return
+        if (OrderStatusHelper.isReservation(order)) {
+            stopDriverSearchForOrder(order.id)
+            return
+        }
         stopDriverSearchForOrder(order.id)
 
         val initialRadius = 1
@@ -636,7 +667,7 @@ class MainActivity : AppCompatActivity() {
             override fun run() {
                 if (isFinishing || isDestroyed) return
                 val currentOrder = allOrders.find { it.id == order.id } ?: return
-                if (isOrderAcceptedByDriver(currentOrder) || OrderStatusHelper.isTerminal(currentOrder.status)) {
+                if (OrderStatusHelper.isReservation(currentOrder) || isOrderAcceptedByDriver(currentOrder) || OrderStatusHelper.isTerminal(currentOrder.status)) {
                     stopDriverSearchForOrder(order.id)
                     return
                 }
@@ -848,7 +879,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resolveDriverTrackUrl(order: OrderItem): String {
-        if (!isOrderAcceptedByDriver(order)) return ""
+        if (OrderStatusHelper.isReservation(order) || !isOrderAcceptedByDriver(order)) return ""
         if (order.driverLat.isNotBlank() && order.driverLng.isNotBlank()) {
             return "https://www.google.com/maps/search/?api=1&query=${order.driverLat.trim()},${order.driverLng.trim()}"
         }
@@ -868,17 +899,18 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
+            val isReservation = OrderStatusHelper.isReservation(order)
             val billing = OrderBillingHelper.computeBilling(order)
             val locUrl = resolveLocationUrl(order)
             val message = buildString {
                 append("مرحباً ${order.customerName}،\n")
-                append("بخصوص طلبك رقم #${order.displayNumber} من فريش فرايز.\n")
+                append("بخصوص ${if (isReservation) "الحجز" else "طلبك"} رقم #${order.displayNumber} من فريش فرايز.\n")
                 if (order.orderDateTime.isNotBlank()) append("الوقت والتاريخ: ${order.orderDateTime}\n")
                 append("قيمة الطلب: ${OrderBillingHelper.formatIqd(billing.itemsSubtotal)}\n")
                 if (billing.discountAmount > 0L) append("الخصم: -${OrderBillingHelper.formatIqd(billing.discountAmount)}\n")
-                if (billing.deliveryFee > 0L) append("أجرة التوصيل: ${OrderBillingHelper.formatIqd(billing.deliveryFee)}\n")
+                if (!isReservation && billing.deliveryFee > 0L) append("أجرة التوصيل: ${OrderBillingHelper.formatIqd(billing.deliveryFee)}\n")
                 append("المجموع النهائي: ${OrderBillingHelper.formatIqd(billing.finalTotal)}\n")
-                if (locUrl.isNotBlank()) append("موقع التوصيل: $locUrl\n")
+                if (!isReservation && locUrl.isNotBlank()) append("موقع التوصيل: $locUrl\n")
                 append("نحن بخدمتك.")
             }.trim()
 
@@ -1061,15 +1093,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildBillingRows(order: OrderItem): List<Pair<String, String>> {
+        val isReservation = OrderStatusHelper.isReservation(order)
         val b = OrderBillingHelper.computeBilling(order)
         val rows = mutableListOf<Pair<String, String>>()
+        if (isReservation) {
+            rows.add("نوع الطلب" to "حجز")
+        }
         rows.add("حساب الطلبات (الأصناف)" to OrderBillingHelper.formatIqd(b.itemsSubtotal))
         if (b.discountAmount > 0L) {
             val couponLabel = if (b.couponCode.isNotBlank()) "الخصم (${b.couponCode})" else "الخصم"
             rows.add(couponLabel to "-${OrderBillingHelper.formatIqd(b.discountAmount)}")
             rows.add("صافي الطلب بعد الخصم" to OrderBillingHelper.formatIqd(b.netItemsAmount))
         }
-        rows.add("أجرة التوصيل" to OrderBillingHelper.formatIqd(b.deliveryFee))
+        if (!isReservation) {
+            rows.add("أجرة التوصيل" to OrderBillingHelper.formatIqd(b.deliveryFee))
+        }
         rows.add("المجموع النهائي" to OrderBillingHelper.formatIqd(b.finalTotal))
         return rows
     }
@@ -1077,6 +1115,7 @@ class MainActivity : AppCompatActivity() {
     private fun showOrderDialog(order: OrderItem) {
         if (isFinishing || isDestroyed) return
         try {
+            val isReservation = OrderStatusHelper.isReservation(order)
             val formattedDetails = formatOrderDetailsForDisplay(order.details)
             val sections = splitDetailsIntoSections(formattedDetails)
             var orderTimeOnce = order.orderDateTime.trim()
@@ -1101,6 +1140,7 @@ class MainActivity : AppCompatActivity() {
 
             val customerLines = mutableListOf<String>().apply {
                 add("الزبون: ${order.customerName}")
+                if (isReservation) add("نوع الطلب: حجز")
                 if (orderTimeOnce.isNotBlank()) add("وقت الطلب: $orderTimeOnce")
                 if (order.phone.isNotBlank()) add("الهاتف: ${order.phone}")
                 if (order.trackingCode.isNotBlank()) add("كود التتبع: ${order.trackingCode}")
@@ -1109,15 +1149,18 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            val itemLines = if (cleanedItemLines.isNotEmpty()) {
-                cleanedItemLines
-            } else {
-                listOf("لا توجد أصناف إضافية")
+            val itemLines = mutableListOf<String>().apply {
+                if (isReservation) add("نوع الطلب: حجز")
+                if (cleanedItemLines.isNotEmpty()) {
+                    addAll(cleanedItemLines)
+                } else {
+                    add("لا توجد أصناف إضافية")
+                }
             }
 
             val billingLines = buildBillingRows(order).map { (label, valStr) -> "$label: $valStr" }
 
-            val acceptedDriver = isOrderAcceptedByDriver(order)
+            val acceptedDriver = !isReservation && isOrderAcceptedByDriver(order)
             val driverLines = mutableListOf<String>().apply {
                 if (acceptedDriver) {
                     add("الحالة: تم تعيين سائق")
@@ -1157,7 +1200,7 @@ class MainActivity : AppCompatActivity() {
             val locUrl = resolveLocationUrl(order)
 
             val builder = AlertDialog.Builder(this)
-                .setTitle("طلب رقم #${order.displayNumber}")
+                .setTitle(if (isReservation) "حجز رقم #${order.displayNumber}" else "طلب رقم #${order.displayNumber}")
                 .setView(scrollView)
 
             when {
@@ -1183,7 +1226,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } else if (order.phone.isNotBlank()) {
                 builder.setNeutralButton("واتساب") { _, _ -> openWhatsAppChat(order) }
-            } else if (locUrl.isNotBlank()) {
+            } else if (!isReservation && locUrl.isNotBlank()) {
                 builder.setNeutralButton("فتح الموقع") { _, _ ->
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(locUrl)))
                 }
@@ -1297,6 +1340,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun printThermalReceipt(order: OrderItem) {
         try {
+            val isReservation = OrderStatusHelper.isReservation(order)
             val sections = splitDetailsIntoSections(order.details)
             val rows = buildBillingRows(order)
             val orderTimeHtml = if (order.orderDateTime.isNotBlank()) {
@@ -1307,15 +1351,27 @@ class MainActivity : AppCompatActivity() {
 
             val customerRowsHtml = buildString {
                 append("<div class=\"line\"><span class=\"bold\">الزبون:</span> ${escapeHtml(order.customerName)}</div>")
+                if (isReservation) {
+                    append("<div class=\"line\"><span class=\"bold\">نوع الطلب:</span> حجز</div>")
+                }
                 if (order.phone.isNotBlank()) {
                     append("<div class=\"line\"><span class=\"bold\">الهاتف:</span> ${escapeHtml(order.phone)}</div>")
                 }
                 if (order.trackingCode.isNotBlank()) {
                     append("<div class=\"line\"><span class=\"bold\">كود التتبع:</span> ${escapeHtml(order.trackingCode)}</div>")
                 }
-                for (cLine in sections.extraCustomerLines) {
-                    append("<div class=\"line\">${escapeHtml(cLine)}</div>")
+                if (!isReservation) {
+                    for (cLine in sections.extraCustomerLines) {
+                        append("<div class=\"line\">${escapeHtml(cLine)}</div>")
+                    }
                 }
+            }
+
+            val itemsSectionHtml = buildString {
+                if (isReservation) {
+                    append("<div class=\"item-row\">نوع الطلب: حجز</div>")
+                }
+                append(sections.itemsHtml)
             }
 
             val billingRowsHtml = buildString {
@@ -1363,7 +1419,7 @@ class MainActivity : AppCompatActivity() {
                     <div class="header">
                         <div class="brand">فريش فرايز - Fresh Fries</div>
                         $orderTimeHtml
-                        <div class="order-num">طلب رقم #${escapeHtml(order.displayNumber)}</div>
+                        <div class="order-num">${if (isReservation) "حجز" else "طلب"} رقم #${escapeHtml(order.displayNumber)}</div>
                     </div>
                     <div class="section-box">
                         <div class="section-title">تفاصيل الزبون</div>
@@ -1371,7 +1427,7 @@ class MainActivity : AppCompatActivity() {
                     </div>
                     <div class="section-box">
                         <div class="section-title">تفاصيل الطلب</div>
-                        ${sections.itemsHtml}
+                        $itemsSectionHtml
                     </div>
                     <div class="section-box">
                         <div class="section-title">الحسابات والتوصيل والخصم</div>
@@ -1477,16 +1533,25 @@ class MainActivity : AppCompatActivity() {
                             locallyCompletedIds.remove(srv.id)
                         }
 
+                        val isReservation = OrderStatusHelper.isReservation(srv)
+                        if (isReservation) {
+                            stopDriverSearchForOrder(srv.id)
+                        }
+
                         val srvStatusNorm = OrderStatusHelper.normalize(srv.status)
                         val srvDispatch = OrderStatusHelper.normalize(srv.dispatchStatus)
                         val prevStatusNorm = prev?.let { OrderStatusHelper.normalize(it.status) }.orEmpty()
                         val prevDispatchNorm = prev?.let { OrderStatusHelper.normalize(it.dispatchStatus) }.orEmpty()
 
-                        val isPickedUpNow = OrderStatusHelper.isPickedUpOrDelivery(srvStatusNorm) ||
-                            srvDispatch in setOf("picked_up", "on_the_way", "handed_to_driver")
+                        val isPickedUpNow = !isReservation && (
+                            OrderStatusHelper.isPickedUpOrDelivery(srvStatusNorm) ||
+                                srvDispatch in setOf("picked_up", "on_the_way", "handed_to_driver")
+                            )
 
-                        val wasPickedUpBefore = OrderStatusHelper.isPickedUpOrDelivery(prevStatusNorm) ||
-                            prevDispatchNorm in setOf("picked_up", "on_the_way", "handed_to_driver")
+                        val wasPickedUpBefore = !isReservation && (
+                            OrderStatusHelper.isPickedUpOrDelivery(prevStatusNorm) ||
+                                prevDispatchNorm in setOf("picked_up", "on_the_way", "handed_to_driver")
+                            )
 
                         val effectiveStatus = when {
                             OrderStatusHelper.isCompleted(srvStatusNorm) || OrderStatusHelper.isCancelled(srvStatusNorm) -> srv.status
@@ -1510,6 +1575,7 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         val effectiveDispatch = when {
+                            isReservation -> ""
                             OrderStatusHelper.isCompleted(effectiveStatus) || srvDispatch == "delivered" -> "delivered"
                             OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) || isPickedUpNow -> "picked_up"
                             srvDispatch in setOf("accepted", "on_the_way") -> "accepted"
@@ -1518,18 +1584,21 @@ class MainActivity : AppCompatActivity() {
 
                         val activeRadius = activeSearchRadiusByOrder[srv.id]
 
-                        val acceptedByServer = effectiveDispatch in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
-                            OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) ||
-                            OrderStatusHelper.isCompleted(effectiveStatus) ||
-                            (srv.driverName.isNotBlank() && effectiveDispatch !in setOf("offered", "searching"))
+                        val acceptedByServer = !isReservation && (
+                            effectiveDispatch in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
+                                OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) ||
+                                OrderStatusHelper.isCompleted(effectiveStatus) ||
+                                (srv.driverName.isNotBlank() && effectiveDispatch !in setOf("offered", "searching"))
+                            )
 
-                        val acceptedPreviously = prev != null &&
+                        val acceptedPreviously = !isReservation && prev != null &&
                             isOrderAcceptedByDriver(prev) &&
                             !OrderStatusHelper.isCancelled(effectiveStatus)
 
                         val finalAccepted = acceptedByServer || acceptedPreviously
 
-                        val isSearchingNow = !finalAccepted &&
+                        val isSearchingNow = !isReservation &&
+                            !finalAccepted &&
                             !OrderStatusHelper.isTerminal(effectiveStatus) &&
                             !OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) &&
                             (activeSearchRunnables.containsKey(srv.id) || effectiveDispatch in setOf("searching", "offered"))
@@ -1560,7 +1629,7 @@ class MainActivity : AppCompatActivity() {
                             ""
                         }
 
-                        if (finalAccepted || OrderStatusHelper.isTerminal(effectiveStatus) || OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus)) {
+                        if (isReservation || finalAccepted || OrderStatusHelper.isTerminal(effectiveStatus) || OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus)) {
                             stopDriverSearchForOrder(srv.id)
                         }
 
@@ -1572,6 +1641,7 @@ class MainActivity : AppCompatActivity() {
                             driverLat = resolvedDriverLat,
                             driverLng = resolvedDriverLng,
                             dispatchStatus = when {
+                                isReservation -> ""
                                 OrderStatusHelper.isCompleted(effectiveStatus) || effectiveDispatch == "delivered" -> "delivered"
                                 OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) || effectiveDispatch == "picked_up" -> "picked_up"
                                 finalAccepted -> "accepted"
@@ -1659,6 +1729,11 @@ class MainActivity : AppCompatActivity() {
                 else -> ""
             }.trim()
 
+            val orderType = obj.optString(
+                "order_type",
+                obj.optString("delivery_type", obj.optString("service_type", obj.optString("type", "")))
+            ).trim()
+
             val status = obj.optString("status", obj.optString("order_status", "pending")).trim()
             val orderDateTime = obj.optString(
                 "created_at",
@@ -1731,7 +1806,8 @@ class MainActivity : AppCompatActivity() {
                     deliveryFee = deliveryFee,
                     finalTotalAmount = finalTotalAmount,
                     trackingCode = trackingCode,
-                    searchRadiusKm = searchRadiusKm
+                    searchRadiusKm = searchRadiusKm,
+                    orderType = orderType
                 )
             )
         }
