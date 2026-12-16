@@ -153,14 +153,11 @@ class OrderAlertService : Service() {
         }
     }
 
-    /**
-     * نغمة حديثة ومتدرجة (C5 -> E5 -> G5 -> B5) بنعومة وتناسق
-     */
     private fun playModernChime() {
         Thread {
             try {
                 val sampleRate = 44100
-                val notesHz = listOf(523.25, 659.25, 783.99, 987.77) // C5, E5, G5, B5
+                val notesHz = listOf(523.25, 659.25, 783.99, 987.77) // C5 -> E5 -> G5 -> B5
                 val noteDurationSec = 0.16
                 val gapDurationSec = 0.04
                 val samplesPerNote = (sampleRate * noteDurationSec).toInt()
@@ -292,7 +289,6 @@ class OrderAlertService : Service() {
                     }
                 }
 
-                // تنظيف المعرفات المنتهية حتى لا يكبر الحجم
                 notified.retainAll(notified.intersect(currentPendingIds) + currentPendingIds)
                 prefs.edit().putStringSet(KEY_NOTIFIED_IDS, notified).apply()
 
