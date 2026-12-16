@@ -21,6 +21,7 @@
             android:id="@+id/tvOrderHeader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:textAlignment="viewStart"
             android:textColor="#111827"
             android:textSize="18sp"
             android:textStyle="bold" />
@@ -36,6 +37,7 @@
                 android:id="@+id/tvOrderStatusBadge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:textAlignment="viewStart"
                 android:textSize="14.5sp"
                 android:textStyle="bold" />
 
@@ -46,6 +48,7 @@
                 android:layout_marginStart="8dp"
                 android:layout_weight="1"
                 android:gravity="end"
+                android:textAlignment="viewEnd"
                 android:textColor="#4B5563"
                 android:textSize="14.5sp"
                 android:textStyle="bold" />
@@ -56,6 +59,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
+            android:textAlignment="viewStart"
             android:textColor="#6A2F7F"
             android:textSize="14.5sp"
             android:textStyle="bold"
@@ -67,6 +71,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:lineSpacingExtra="6dp"
+            android:textAlignment="viewStart"
             android:textColor="#1F2937"
             android:textSize="16sp" />
 
@@ -83,9 +88,13 @@
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#6A2F7F"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="44dp"
                 android:text="عرض الطلب"
                 android:textColor="#FFFFFF"
-                android:textStyle="bold" />
+                android:textStyle="bold"
+                app:backgroundTint="#6A2F7F" />
 
             <Button
                 android:id="@+id/btnWhatsApp"
@@ -95,9 +104,13 @@
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#16A34A"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="44dp"
                 android:text="واتساب"
                 android:textColor="#FFFFFF"
-                android:textStyle="bold" />
+                android:textStyle="bold"
+                app:backgroundTint="#16A34A" />
 
             <Button
                 android:id="@+id/btnMap"
@@ -106,10 +119,14 @@
                 android:layout_marginStart="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#0284C7"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="44dp"
                 android:text="الموقع"
                 android:textColor="#FFFFFF"
                 android:textStyle="bold"
-                android:visibility="gone" />
+                android:visibility="gone"
+                app:backgroundTint="#0284C7" />
         </LinearLayout>
 
         <LinearLayout
@@ -125,9 +142,13 @@
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#15803D"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="44dp"
                 android:text="موافقة"
                 android:textColor="#FFFFFF"
-                android:textStyle="bold" />
+                android:textStyle="bold"
+                app:backgroundTint="#15803D" />
 
             <Button
                 android:id="@+id/btnReady"
@@ -136,10 +157,14 @@
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#FACC15"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="44dp"
                 android:text="جاهز"
                 android:textColor="#111827"
                 android:textStyle="bold"
-                android:visibility="gone" />
+                android:visibility="gone"
+                app:backgroundTint="#FACC15" />
 
             <Button
                 android:id="@+id/btnComplete"
@@ -148,10 +173,14 @@
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#16A34A"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="44dp"
                 android:text="تم التسليم للزبون"
                 android:textColor="#FFFFFF"
                 android:textStyle="bold"
-                android:visibility="gone" />
+                android:visibility="gone"
+                app:backgroundTint="#16A34A" />
 
             <Button
                 android:id="@+id/btnCancel"
@@ -160,9 +189,13 @@
                 android:layout_marginStart="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#DC2626"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="44dp"
                 android:text="رفض"
                 android:textColor="#FFFFFF"
-                android:textStyle="bold" />
+                android:textStyle="bold"
+                app:backgroundTint="#DC2626" />
         </LinearLayout>
 
         <Button
@@ -171,10 +204,14 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:backgroundTint="#7E22CE"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="44dp"
             android:text="تعيين سائق"
             android:textColor="#FFFFFF"
             android:textStyle="bold"
-            android:visibility="gone" />
+            android:visibility="gone"
+            app:backgroundTint="#7E22CE" />
 
         <Button
             android:id="@+id/btnTrackDriver"
@@ -182,10 +219,14 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:backgroundTint="#0F766E"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="44dp"
             android:text="تتبع السائق"
             android:textColor="#FFFFFF"
             android:textStyle="bold"
-            android:visibility="gone" />
+            android:visibility="gone"
+            app:backgroundTint="#0F766E" />
 
         <Button
             android:id="@+id/btnPrint"
@@ -193,10 +234,14 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:backgroundTint="#334155"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="44dp"
             android:text="طباعة إيصال حراري (58mm)"
             android:textColor="#FFFFFF"
             android:textStyle="bold"
-            android:visibility="gone" />
+            android:visibility="gone"
+            app:backgroundTint="#334155" />
 
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>
