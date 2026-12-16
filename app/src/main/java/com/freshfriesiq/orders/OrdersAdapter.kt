@@ -108,6 +108,7 @@ class OrdersAdapter(
     }
 
     private fun resolveMapsUrl(order: OrderItem): String {
+        if (OrderStatusHelper.isReservation(order)) return ""
         if (order.locationUrl.isNotBlank() && order.locationUrl.startsWith("http", ignoreCase = true)) {
             return order.locationUrl.trim()
         }
@@ -191,6 +192,7 @@ class OrdersAdapter(
         val billing = OrderBillingHelper.computeBilling(order)
 
         return buildString {
+            if (isReservation) append("نوع الطلب: حجز\n")
             if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
             if (!isReservation && addressLine.isNotBlank()) append("$addressLine\n")
             append("حساب الطلبات: ${OrderBillingHelper.formatIqd(billing.itemsSubtotal)}\n")
@@ -207,9 +209,9 @@ class OrdersAdapter(
         val completedOrder = isOrderCompleted(order)
         val normalizedStatus = if (completedOrder) "delivered" else OrderStatusHelper.normalize(order.status)
         val normalizedDispatch = if (completedOrder) "delivered" else OrderStatusHelper.normalize(order.dispatchStatus)
-        val mapsUrl = resolveMapsUrl(order)
-        val driverTrackUrl = resolveDriverTrackUrl(order)
-        val isPickedUpStatus = !completedOrder && isPickedUpState(order)
+        val mapsUrl = if (isReservation) "" else resolveMapsUrl(order)
+        val driverTrackUrl = if (isReservation) "" else resolveDriverTrackUrl(order)
+        val isPickedUpStatus = !isReservation && !completedOrder && isPickedUpState(order)
 
         holder.tvOrderHeader.textSize = 18.5f
         holder.tvOrderHeader.text = if (isReservation) {
@@ -230,7 +232,7 @@ class OrdersAdapter(
                 Color.parseColor("#E0F2FE")
             )
             normalizedStatus == "ready" -> Triple(
-                if (isReservation) "الحجز جاهز" else "انتظار استلام السائق طلبك",
+                if (isReservation) "الحجز جاهز بانتظار استلامك" else "انتظار استلام السائق طلبك",
                 Color.parseColor("#7A4F01"),
                 Color.parseColor("#FEF3C7")
             )
@@ -245,7 +247,7 @@ class OrdersAdapter(
                 Color.parseColor("#FEE2E2")
             )
             else -> Triple(
-                "بانتظار الموافقة",
+                if (isReservation) "بانتظار تأكيد الحجز" else "بانتظار الموافقة",
                 Color.parseColor("#9A3412"),
                 Color.parseColor("#FFEDD5")
             )
@@ -305,7 +307,7 @@ class OrdersAdapter(
         holder.tvOrderDetails.text = extractSummaryLines(order)
 
         holder.btnViewOrder.setOnClickListener { onViewClick(order) }
-        if (mapsUrl.isNotBlank()) {
+        if (!isReservation && mapsUrl.isNotBlank()) {
             holder.btnViewOrder.setOnLongClickListener {
                 openLocationLink(holder.itemView.context, mapsUrl)
                 true
@@ -328,7 +330,7 @@ class OrdersAdapter(
             holder.btnMap.visibility = View.GONE
         }
 
-        if (driverTrackUrl.isNotBlank()) {
+        if (!isReservation && driverTrackUrl.isNotBlank()) {
             holder.btnTrackDriver.visibility = View.VISIBLE
             holder.btnTrackDriver.setOnClickListener {
                 openLocationLink(holder.itemView.context, driverTrackUrl)
