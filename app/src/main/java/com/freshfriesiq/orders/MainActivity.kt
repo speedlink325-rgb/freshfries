@@ -111,12 +111,14 @@ object OrderStatusHelper {
         if (rawType.isNotEmpty() && reservationKeywords.any { rawType == it || rawType.contains(it) }) {
             return true
         }
-        val detailsLower = normalize(order.details)
+        val detailsNorm = normalize(order.details)
         if (
-            detailsLower.contains("نوع الطلب: حجز") ||
-            detailsLower.contains("نوع الطلب : حجز") ||
-            detailsLower.contains("نوع الطلب：حجز") ||
-            Regex("""(?:^|\s)حجز(?:\s|$|[:：])""").containsMatchIn(order.details)
+            detailsNorm.contains("نوع الطلب: حجز") ||
+            detailsNorm.contains("نوع الطلب : حجز") ||
+            detailsNorm.contains("نوع الطلب：حجز") ||
+            detailsNorm.contains("[نوع الطلب: حجز]") ||
+            detailsNorm.contains("حجز") ||
+            detailsNorm.contains("reservation")
         ) {
             return true
         }
@@ -532,7 +534,7 @@ class MainActivity : AppCompatActivity() {
         Thread {
             try {
                 val sampleRate = 44100
-                val notesHz = listOf(523.25, 659.25, 783.99, 987.77) // C5 -> E5 -> G5 -> B5
+                val notesHz = listOf(523.25, 659.25, 783.99, 987.77)
                 val noteSamples = (sampleRate * 0.16).toInt()
                 val gapSamples = (sampleRate * 0.04).toInt()
                 val totalSamples = notesHz.size * (noteSamples + gapSamples)
@@ -1202,7 +1204,7 @@ class MainActivity : AppCompatActivity() {
             val locUrl = resolveLocationUrl(order)
 
             val builder = AlertDialog.Builder(this)
-                .setTitle(if (isReservation) "حجز رقم #${order.displayNumber}" else "طلب رقم #${order.displayNumber}")
+                .setTitle(if (isReservation) "طلب #${order.displayNumber} — حجز" else "طلب رقم #${order.displayNumber}")
                 .setView(scrollView)
 
             when {
@@ -1422,7 +1424,7 @@ class MainActivity : AppCompatActivity() {
                     <div class="header">
                         <div class="brand">فريش فرايز - Fresh Fries</div>
                         $orderTimeHtml
-                        <div class="order-num">${if (isReservation) "حجز" else "طلب"} رقم #${escapeHtml(order.displayNumber)}</div>
+                        <div class="order-num">طلب رقم #${escapeHtml(order.displayNumber)}${if (isReservation) " — حجز" else ""}</div>
                     </div>
                     <div class="section-box">
                         <div class="section-title">تفاصيل الزبون</div>
@@ -1749,10 +1751,29 @@ class MainActivity : AppCompatActivity() {
                 else -> ""
             }.trim()
 
-            val orderType = obj.optString(
+            val notesStr = obj.optString("notes", obj.optString("order_notes", "")).trim()
+            val isReservationFlag = obj.optBoolean("is_reservation", false)
+            val rawOrderType = obj.optString(
                 "order_type",
                 obj.optString("delivery_type", obj.optString("service_type", obj.optString("type", "")))
             ).trim()
+
+            val resolvedOrderType = when {
+                isReservationFlag -> "reservation"
+                rawOrderType.isNotBlank() -> rawOrderType
+                notesStr.contains("حجز", ignoreCase = true) || notesStr.contains("reservation", ignoreCase = true) -> "reservation"
+                else -> ""
+            }
+
+            val finalDetails = if (
+                (resolvedOrderType.equals("reservation", ignoreCase = true) ||
+                    notesStr.contains("حجز", ignoreCase = true)) &&
+                !rawDetails.contains("حجز", ignoreCase = true)
+            ) {
+                if (rawDetails.isBlank()) "نوع الطلب: حجز" else "نوع الطلب: حجز\n$rawDetails"
+            } else {
+                rawDetails
+            }
 
             val status = obj.optString("status", obj.optString("order_status", "pending")).trim()
             val orderDateTime = obj.optString(
@@ -1805,7 +1826,7 @@ class MainActivity : AppCompatActivity() {
                     customerName = customerName,
                     phone = phone,
                     total = total,
-                    details = rawDetails,
+                    details = finalDetails,
                     status = status,
                     orderDateTime = orderDateTime,
                     acceptedAt = acceptedAt,
@@ -1827,7 +1848,7 @@ class MainActivity : AppCompatActivity() {
                     finalTotalAmount = finalTotalAmount,
                     trackingCode = trackingCode,
                     searchRadiusKm = searchRadiusKm,
-                    orderType = orderType
+                    orderType = resolvedOrderType
                 )
             )
         }
