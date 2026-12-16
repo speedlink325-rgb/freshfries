@@ -176,7 +176,6 @@ class OrdersAdapter(
         val billing = OrderBillingHelper.computeBilling(order)
 
         return buildString {
-            if (isReservation) append("نوع الطلب: حجز\n")
             if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
             if (!isReservation && addressLine.isNotBlank()) append("$addressLine\n")
             append("حساب الطلبات: ${OrderBillingHelper.formatIqd(billing.itemsSubtotal)}\n")
@@ -198,9 +197,9 @@ class OrdersAdapter(
 
         holder.tvOrderHeader.textSize = 18.5f
         holder.tvOrderHeader.text = if (isReservation) {
-            "طلب #${order.displayNumber} - ${order.customerName} (حجز)"
+            "طلب #${order.displayNumber} — حجز - ${order.customerName}"
         } else {
-            "طلب #${order.displayNumber} -${order.customerName}"
+            "طلب #${order.displayNumber} - ${order.customerName}"
         }
 
         val statusInfo = when {
