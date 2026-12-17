@@ -296,7 +296,7 @@ class OrdersAdapter(
 
         holder.btnComplete.text = when {
             isReservation -> "تم تسليم طلب الحجز للزبون"
-            acceptedDriver -> "تم تسليم للزبون"
+            acceptedDriver -> "تأكيد استلام المندوب"
             else -> "تم تسليم للمندوب خارجي"
         }
 
