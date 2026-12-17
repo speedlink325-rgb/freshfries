@@ -405,15 +405,7 @@ class MainActivity : AppCompatActivity() {
                 onWhatsAppClick = { order -> openWhatsAppChat(order) },
                 onConfirmClick = { order -> updateOrderStatus(order.id, "preparing") },
                 onReadyClick = { order -> updateOrderStatus(order.id, "ready") },
-                onCompleteClick = { order ->
-                    val isRes = OrderStatusHelper.isReservation(order)
-                    val hasDriver = !isRes && isOrderAcceptedByDriver(order)
-                    updateOrderStatus(
-                        orderId = order.id,
-                        newStatus = "completed",
-                        isExternalCourier = !isRes && !hasDriver
-                    )
-                },
+                onCompleteClick = { order -> handleCompleteButtonAction(order) },
                 onCancelClick = { order -> updateOrderStatus(order.id, "cancelled") },
                 onAssignDriverClick = { order -> startNearestDriverDispatch(order) },
                 onPrintClick = { order -> printThermalReceipt(order) }
@@ -441,6 +433,41 @@ class MainActivity : AppCompatActivity() {
         } catch (t: Throwable) {
             Toast.makeText(this, "خطأ في تشغيل التطبيق: ${t.message}", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun handleCompleteButtonAction(order: OrderItem) {
+        val isRes = OrderStatusHelper.isReservation(order)
+        val hasAssignedDriver = !isRes && isOrderAcceptedByDriver(order)
+
+        if (!isRes && hasAssignedDriver) {
+            // المسار الأول (توصيل + تعيين سائق):
+            // "تأكيد استلام المندوب" ينهي الإجراء في برنامج المطعم فقط،
+            // ويبقي الطلب في حالة التوصيل (picked_up) لدى الزبون حتى يؤكد السائق تسليمه للزبون.
+            updateOrderStatus(
+                orderId = order.id,
+                newStatus = "picked_up",
+                isExternalCourier = false,
+                completeInAppOnly = true
+            )
+        } else {
+            updateOrderStatus(
+                orderId = order.id,
+                newStatus = "completed",
+                isExternalCourier = !isRes,
+                completeInAppOnly = false
+            )
+        }
+    }
+
+    private fun isLocallyCompletedForRestaurant(order: OrderItem): Boolean {
+        if (order.id in locallyCompletedIds) return true
+        val isRes = OrderStatusHelper.isReservation(order)
+        val hasAssignedDriver = !isRes && isOrderAcceptedByDriver(order)
+        // إذا كان طلب توصيل مع سائق مُعيّن وتم تأكيد استلام المندوب في التطبيق، يُعتبر منتهياً في قائمة المطعم
+        if (!isRes && hasAssignedDriver && OrderStatusHelper.isPickedUpOrDelivery(order.status) && order.completedAt.isNotBlank()) {
+            return true
+        }
+        return OrderStatusHelper.isCompleted(order.status)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -879,8 +906,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateTabUiState() {
-        val activeCount = allOrders.count { !OrderStatusHelper.isCompleted(it.status) && !OrderStatusHelper.isCancelled(it.status) }
-        val completedCount = allOrders.count { OrderStatusHelper.isCompleted(it.status) }
+        val activeCount = allOrders.count { !isLocallyCompletedForRestaurant(it) && !OrderStatusHelper.isCancelled(it.status) }
+        val completedCount = allOrders.count { isLocallyCompletedForRestaurant(it) }
 
         btnTabActive?.text = "الطلبات النشطة ($activeCount)"
         btnTabCompleted?.text = "الطلبات المكتملة ($completedCount)"
@@ -900,8 +927,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshDisplayedOrders() {
         val filtered = when (currentTab) {
-            OrderFilterTab.ACTIVE -> allOrders.filter { !OrderStatusHelper.isCompleted(it.status) && !OrderStatusHelper.isCancelled(it.status) }
-            OrderFilterTab.COMPLETED -> allOrders.filter { OrderStatusHelper.isCompleted(it.status) }
+            OrderFilterTab.ACTIVE -> allOrders.filter { !isLocallyCompletedForRestaurant(it) && !OrderStatusHelper.isCancelled(it.status) }
+            OrderFilterTab.COMPLETED -> allOrders.filter { isLocallyCompletedForRestaurant(it) }
         }
         displayedOrders.clear()
         displayedOrders.addAll(filtered)
@@ -1291,7 +1318,7 @@ class MainActivity : AppCompatActivity() {
                 .setView(scrollView)
 
             when {
-                OrderStatusHelper.isCompleted(order.status) -> {
+                isLocallyCompletedForRestaurant(order) -> {
                     builder.setPositiveButton("طباعة") { _, _ -> printThermalReceipt(order) }
                 }
                 OrderStatusHelper.isPreparing(order.status) -> {
@@ -1299,12 +1326,13 @@ class MainActivity : AppCompatActivity() {
                     builder.setNegativeButton("جاهز") { _, _ -> updateOrderStatus(order.id, "ready") }
                 }
                 OrderStatusHelper.isPickedUpOrDelivery(order.status) || OrderStatusHelper.normalize(order.status) == "ready" -> {
-                    builder.setPositiveButton("تم التسليم للزبون") { _, _ ->
-                        updateOrderStatus(
-                            orderId = order.id,
-                            newStatus = "completed",
-                            isExternalCourier = !isReservation && !acceptedDriver
-                        )
+                    val dialogCompleteLabel = when {
+                        isReservation -> "تم تسليم طلب الحجز للزبون"
+                        acceptedDriver -> "تأكيد استلام المندوب"
+                        else -> "تم تسليم للمندوب خارجي"
+                    }
+                    builder.setPositiveButton(dialogCompleteLabel) { _, _ ->
+                        handleCompleteButtonAction(order)
                     }
                     builder.setNegativeButton("طباعة") { _, _ -> printThermalReceipt(order) }
                 }
@@ -1664,7 +1692,6 @@ class MainActivity : AppCompatActivity() {
                         val lockedAsCompletedLocally = srv.id in locallyCompletedIds && !srvCancelled
 
                         val effectiveStatus = when {
-                            lockedAsCompletedLocally -> "delivered"
                             srvCompleted -> "delivered"
                             srvCancelled -> "cancelled"
                             isPickedUpNow && !OrderStatusHelper.isPickedUpOrDelivery(srvStatusNorm) -> "picked_up"
@@ -1751,10 +1778,10 @@ class MainActivity : AppCompatActivity() {
                             stopDriverSearchForOrder(srv.id)
                         }
 
-                        val resolvedCompletedAt = if (effectiveCompleted) {
-                            srv.completedAt.ifBlank { prev?.completedAt.orEmpty() }.ifBlank { currentBaghdadTimestamp() }
-                        } else {
-                            srv.completedAt
+                        val resolvedCompletedAt = when {
+                            effectiveCompleted -> srv.completedAt.ifBlank { prev?.completedAt.orEmpty() }.ifBlank { currentBaghdadTimestamp() }
+                            lockedAsCompletedLocally -> prev?.completedAt.orEmpty().ifBlank { currentBaghdadTimestamp() }
+                            else -> srv.completedAt
                         }
 
                         srv.copy(
@@ -1788,8 +1815,8 @@ class MainActivity : AppCompatActivity() {
                         stopContinuousAlarm()
                     }
 
-                    val activeCount = allOrders.count { !OrderStatusHelper.isCompleted(it.status) && !OrderStatusHelper.isCancelled(it.status) }
-                    val completedCount = allOrders.count { OrderStatusHelper.isCompleted(it.status) }
+                    val activeCount = allOrders.count { !isLocallyCompletedForRestaurant(it) && !OrderStatusHelper.isCancelled(it.status) }
+                    val completedCount = allOrders.count { isLocallyCompletedForRestaurant(it) }
                     tvStatus?.text = "متصل | نشطة: $activeCount | مكتملة: $completedCount (${currentBaghdadTimestamp()})"
                 }
             } catch (t: Throwable) {
@@ -1976,18 +2003,21 @@ class MainActivity : AppCompatActivity() {
     private fun updateOrderStatus(
         orderId: String,
         newStatus: String,
-        isExternalCourier: Boolean = false
+        isExternalCourier: Boolean = false,
+        completeInAppOnly: Boolean = false
     ) {
         if (orderId.isBlank()) return
 
         notifiedOrderIds.add(orderId)
         saveNotifiedOrderIds()
 
-        val isCompleting = newStatus == "completed" || newStatus == "delivered"
-        if (newStatus == "preparing" || newStatus == "cancelled" || isCompleting) {
+        val isFinalDeliveryCompletion = newStatus == "completed" || newStatus == "delivered"
+        val isFinishingInRestaurantApp = isFinalDeliveryCompletion || completeInAppOnly
+
+        if (newStatus == "preparing" || newStatus == "cancelled" || isFinishingInRestaurantApp) {
             stopContinuousAlarm()
         }
-        if (OrderStatusHelper.isTerminal(newStatus)) {
+        if (OrderStatusHelper.isTerminal(newStatus) || isFinishingInRestaurantApp) {
             stopDriverSearchForOrder(orderId)
         }
 
@@ -1995,7 +2025,7 @@ class MainActivity : AppCompatActivity() {
         val nowMs = System.currentTimeMillis()
         recentStatusOverrides[orderId] = newStatus to (nowMs + 25_000L)
 
-        if (isCompleting) {
+        if (isFinishingInRestaurantApp) {
             locallyCompletedIds.add(orderId)
             knownPendingIds = knownPendingIds - orderId
         }
@@ -2008,8 +2038,9 @@ class MainActivity : AppCompatActivity() {
 
             allOrders[immediateIdx] = current.copy(
                 status = effectiveNewStatus,
+                dispatchStatus = if (completeInAppOnly && OrderStatusHelper.isPickedUpOrDelivery(effectiveNewStatus)) "picked_up" else current.dispatchStatus,
                 acceptedAt = if (newStatus == "preparing" && current.acceptedAt.isBlank()) nowStr else current.acceptedAt,
-                completedAt = if (isCompleting && current.completedAt.isBlank()) nowStr else current.completedAt
+                completedAt = if (isFinishingInRestaurantApp && current.completedAt.isBlank()) nowStr else current.completedAt
             )
             updateTabUiState()
             refreshDisplayedOrders()
@@ -2035,12 +2066,16 @@ class MainActivity : AppCompatActivity() {
                     append("api_key=").append(URLEncoder.encode(apiKey, "UTF-8"))
                     append("&order_id=").append(URLEncoder.encode(orderId, "UTF-8"))
                     append("&status=").append(URLEncoder.encode(newStatus, "UTF-8"))
-                    if (isCompleting && isExternalCourier) {
+                    if (completeInAppOnly) {
+                        append("&driver_picked_up=1")
+                        append("&customer_completed=0")
+                    }
+                    if (isFinalDeliveryCompletion && isExternalCourier) {
                         append("&external_courier=1")
                     }
                     if (newStatus == "preparing") {
                         append("&accepted_at=").append(URLEncoder.encode(nowStr, "UTF-8"))
-                    } else if (isCompleting) {
+                    } else if (isFinalDeliveryCompletion) {
                         append("&completed_at=").append(URLEncoder.encode(nowStr, "UTF-8"))
                     }
                 }
@@ -2075,11 +2110,12 @@ class MainActivity : AppCompatActivity() {
                     if (isSuccess) {
                         val targetOrder = allOrders.find { it.id == orderId }
                         val isRes = targetOrder != null && OrderStatusHelper.isReservation(targetOrder)
-                        val label = when (newStatus) {
-                            "preparing" -> if (isRes) "تم تأكيد الحجز وجاري التحضير" else "تم قبول طلبك وجاري التحضير"
-                            "ready" -> if (isRes) "الحجز جاهز بانتظار استلامك" else "جاهز - بانتظار التسليم للزبون"
-                            "completed", "delivered" -> "تم التسليم للزبون - مكتمل"
-                            "cancelled" -> "تم الرفض"
+                        val label = when {
+                            completeInAppOnly -> "تم تأكيد استلام المندوب - الطلب بطريقه للزبون"
+                            newStatus == "preparing" -> if (isRes) "تم تأكيد الحجز وجاري التحضير" else "تم قبول طلبك وجاري التحضير"
+                            newStatus == "ready" -> if (isRes) "الحجز جاهز بانتظار استلامك" else "جاهز - بانتظار استلام المندوب"
+                            newStatus == "completed" || newStatus == "delivered" -> "تم التسليم للزبون - مكتمل"
+                            newStatus == "cancelled" -> "تم الرفض"
                             else -> "تم تحديث حالة الطلب"
                         }
                         Toast.makeText(this@MainActivity, label, Toast.LENGTH_SHORT).show()
@@ -2089,7 +2125,7 @@ class MainActivity : AppCompatActivity() {
                         }, 1000L)
                     } else {
                         recentStatusOverrides.remove(orderId)
-                        if (isCompleting) {
+                        if (isFinishingInRestaurantApp) {
                             locallyCompletedIds.remove(orderId)
                         }
                         val serverError = jsonObj?.optString("error", "")
@@ -2104,7 +2140,7 @@ class MainActivity : AppCompatActivity() {
                 mainHandler.post {
                     if (!isFinishing || isDestroyed) {
                         recentStatusOverrides.remove(orderId)
-                        if (isCompleting) {
+                        if (isFinishingInRestaurantApp) {
                             locallyCompletedIds.remove(orderId)
                         }
                         Toast.makeText(this@MainActivity, "خطأ في الاتصال: ${t.message}", Toast.LENGTH_LONG).show()
