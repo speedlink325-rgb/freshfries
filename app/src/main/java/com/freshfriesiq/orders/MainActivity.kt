@@ -463,7 +463,6 @@ class MainActivity : AppCompatActivity() {
         if (order.id in locallyCompletedIds) return true
         val isRes = OrderStatusHelper.isReservation(order)
         val hasAssignedDriver = !isRes && isOrderAcceptedByDriver(order)
-        // إذا كان طلب توصيل مع سائق مُعيّن وتم تأكيد استلام المندوب في التطبيق، يُعتبر منتهياً في قائمة المطعم
         if (!isRes && hasAssignedDriver && OrderStatusHelper.isPickedUpOrDelivery(order.status) && order.completedAt.isNotBlank()) {
             return true
         }
