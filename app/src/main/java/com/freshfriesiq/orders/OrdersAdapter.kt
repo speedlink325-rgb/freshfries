@@ -480,47 +480,85 @@ class OrdersAdapter(
             .trim()
         if (cleaned.isEmpty()) return null
 
-        cleaned.toLongOrNull()?.let { numeric ->
-            return if (numeric < 10_000_000_000L) numeric * 1000L else numeric
-        }
+        val baghdadTz = TimeZone.getTimeZone("Asia/Baghdad")
+        val dateOnlyTz = TimeZone.getTimeZone("UTC")
 
-        val patterns = listOf(
-            "a HH:mm - yyyy/MM/dd",
-            "a HH:mm:ss - yyyy/MM/dd",
-            "a h:mm - yyyy/MM/dd",
-            "a h:mm:ss - yyyy/MM/dd",
+        val dateTimePatterns = listOf(
             "yyyy-MM-dd HH:mm:ss",
-            "dd-MM-yyyy HH:mm:ss",
-            "HH:mm:ss dd-MM-yyyy",
+            "yyyy-MM-dd HH:mm",
             "yyyy/MM/dd HH:mm:ss",
+            "yyyy/MM/dd HH:mm",
+            "dd-MM-yyyy HH:mm:ss",
+            "dd-MM-yyyy HH:mm",
             "dd/MM/yyyy HH:mm:ss",
-            "yyyy-MM-dd'T'HH:mm:ss",
-            "dd-MM-yyyy hh:mm:ss a",
+            "dd/MM/yyyy HH:mm",
             "yyyy-MM-dd hh:mm:ss a",
-            "hh:mm:ss a dd-MM-yyyy"
+            "yyyy-MM-dd hh:mm a",
+            "dd/MM/yyyy hh:mm:ss a",
+            "dd/MM/yyyy hh:mm a",
+            "MM/dd/yyyy hh:mm:ss a",
+            "MM/dd/yyyy hh:mm a"
         )
 
-        val candidates = mutableListOf<Long>()
-        for (pattern in patterns) {
-            for (tzId in listOf("Asia/Baghdad", "UTC", TimeZone.getDefault().id)) {
-                try {
-                    val sdf = SimpleDateFormat(pattern, Locale.US).apply {
-                        timeZone = TimeZone.getTimeZone(tzId)
-                    }
-                    val parsed: Date? = sdf.parse(cleaned)
-                    if (parsed != null) candidates.add(parsed.time)
-                } catch (_: Exception) {
+        for (pattern in dateTimePatterns) {
+            try {
+                val parser = SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = baghdadTz
+                    isLenient = false
                 }
+                val parsed = parser.parse(cleaned)
+                if (parsed != null) return parsed.time
+            } catch (_: Throwable) {
             }
         }
 
-        if (candidates.isEmpty()) return null
-
-        val validPast = candidates.filter { it <= referenceNowMillis + 60_000L }
-        return if (validPast.isNotEmpty()) {
-            validPast.minByOrNull { abs(referenceNowMillis - it) }
-        } else {
-            candidates.minByOrNull { abs(referenceNowMillis - it) }
+        val timeOnlyPatterns = listOf("HH:mm:ss", "HH:mm", "hh:mm:ss a", "hh:mm a")
+        for (pattern in timeOnlyPatterns) {
+            try {
+                val timeParser = SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = baghdadTz
+                    isLenient = false
+                }
+                val parsedTime = timeParser.parse(cleaned)
+                if (parsedTime != null) {
+                    val calNow = java.util.Calendar.getInstance(baghdadTz).apply {
+                        timeInMillis = referenceNowMillis
+                    }
+                    val calTime = java.util.Calendar.getInstance(baghdadTz).apply {
+                        time = parsedTime
+                    }
+                    val candidate = java.util.Calendar.getInstance(baghdadTz).apply {
+                        set(java.util.Calendar.YEAR, calNow.get(java.util.Calendar.YEAR))
+                        set(java.util.Calendar.MONTH, calNow.get(java.util.Calendar.MONTH))
+                        set(java.util.Calendar.DAY_OF_MONTH, calNow.get(java.util.Calendar.DAY_OF_MONTH))
+                        set(java.util.Calendar.HOUR_OF_DAY, calTime.get(java.util.Calendar.HOUR_OF_DAY))
+                        set(java.util.Calendar.MINUTE, calTime.get(java.util.Calendar.MINUTE))
+                        set(java.util.Calendar.SECOND, calTime.get(java.util.Calendar.SECOND))
+                        set(java.util.Calendar.MILLISECOND, 0)
+                    }
+                    var candidateMillis = candidate.timeInMillis
+                    if (candidateMillis - referenceNowMillis > 12L * 3600L * 1000L) {
+                        candidateMillis -= 24L * 3600L * 1000L
+                    }
+                    return candidateMillis
+                }
+            } catch (_: Throwable) {
+            }
         }
+
+        val dateOnlyPatterns = listOf("yyyy-MM-dd", "dd-MM-yyyy", "dd/MM/yyyy")
+        for (pattern in dateOnlyPatterns) {
+            try {
+                val parser = SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = dateOnlyTz
+                    isLenient = false
+                }
+                val parsed: Date? = parser.parse(cleaned)
+                if (parsed != null) return parsed.time
+            } catch (_: Throwable) {
+            }
+        }
+
+        return null
     }
 }
