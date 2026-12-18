@@ -87,15 +87,129 @@ data class OrderItem(
     val trackingCode: String = "",
     val searchRadiusKm: Int = 1,
     val orderType: String = "",
-    val customerNotes: String = ""
+    val customerNotes: String = "",
+    val customerAddress: String = ""
 )
 
-object OrderStatusHelper {
-    private val activeStatuses = setOf(
-        "pending", "new", "waiting", "accepted", "confirmed", "preparing", "cooking",
-        "ready", "picked_up", "handed_to_driver", "out_for_delivery", "on_the_way",
-        "reserved", "booked"
+object OrderTextParser {
+    data class ParsedAddressAndNotes(
+        val address: String,
+        val notes: String
     )
+
+    private val addressPrefixes = listOf(
+        "العنوان التفصيلي", "العنوان", "عنوان",
+        "أقرب نقطة دالة", "اقرب نقطة دالة", "نقطة دالة",
+        "المنطقة", "منطقة", "الشارع", "شارع", "أقرب شارع", "اقرب شارع"
+    )
+
+    private val notePrefixes = listOf(
+        "ملاحظات إضافية (اختياري)", "ملاحظات اضافية (اختياري)",
+        "ملاحظات إضافية", "ملاحظات اضافية", "ملاحظات", "ملاحظة"
+    )
+
+    fun isPlaceholderNote(text: String): Boolean {
+        val t = text.trim().lowercase(Locale.ROOT)
+        return t.isEmpty() ||
+            t == "ملاحظات إضافية حول الطلب أو الحجز" ||
+            t == "ملاحظات اضافية حول الطلب او الحجز" ||
+            t == "لا يوجد" ||
+            t == "لا توجد" ||
+            t == "-"
+    }
+
+    private fun stripOrderTypeTag(segment: String): String {
+        return segment
+            .replace(Regex("""\[?\s*نوع الطلب\s*[:：]\s*[^\]]+\]?"""), "")
+            .trim()
+    }
+
+    fun parse(rawNotes: String, rawDetails: String, explicitAddress: String = ""): ParsedAddressAndNotes {
+        val addressParts = linkedSetOf<String>()
+        val noteParts = linkedSetOf<String>()
+
+        if (explicitAddress.isNotBlank()) {
+            addressParts.add(explicitAddress.trim())
+        }
+
+        val sources = buildList {
+            if (rawNotes.isNotBlank()) add(rawNotes)
+            for (line in rawDetails.lines()) {
+                val t = line.trim()
+                if (t.isNotEmpty() && (t.contains("|") || t.contains("｜") || startsWithKnownPrefix(t))) {
+                    add(t)
+                }
+            }
+        }
+
+        for (src in sources) {
+            val segments = src.split("|", "｜")
+            for (rawSeg in segments) {
+                val seg = stripOrderTypeTag(rawSeg.trim())
+                if (seg.isEmpty()) continue
+
+                val lower = seg.lowercase(Locale.ROOT)
+                val matchedAddrPrefix = addressPrefixes.firstOrNull { p ->
+                    val pl = p.lowercase(Locale.ROOT)
+                    lower.startsWith("$pl:") || lower.startsWith("$pl :") || lower.startsWith("$pl：")
+                }
+
+                if (matchedAddrPrefix != null) {
+                    val valAddr = seg.substringAfter(":", "").substringAfter("：", "").trim()
+                    if (valAddr.isNotEmpty()) addressParts.add(valAddr)
+                    continue
+                }
+
+                val matchedNotePrefix = notePrefixes.firstOrNull { p ->
+                    val pl = p.lowercase(Locale.ROOT)
+                    lower.startsWith("$pl:") || lower.startsWith("$pl :") || lower.startsWith("$pl：")
+                }
+
+                if (matchedNotePrefix != null) {
+                    val valNote = seg.substringAfter(":", "").substringAfter("：", "").trim()
+                    if (!isPlaceholderNote(valNote)) {
+                        noteParts.add(valNote)
+                    }
+                    continue
+                }
+
+                if (
+                    !lower.startsWith("http") &&
+                    !lower.startsWith("الهاتف") &&
+                    !lower.startsWith("حساب الطلبات") &&
+                    !lower.startsWith("الخصم") &&
+                    !lower.startsWith("أجرة التوصيل") &&
+                    !lower.startsWith("المجموع النهائي") &&
+                    !isPlaceholderNote(seg)
+                ) {
+                    noteParts.add(seg)
+                }
+            }
+        }
+
+        return ParsedAddressAndNotes(
+            address = addressParts.joinToString(" - ").trim(),
+            notes = noteParts.joinToString("، ").trim()
+        )
+    }
+
+    fun isMergedAddressOrNoteLine(line: String): Boolean {
+        val t = line.trim()
+        if (t.isEmpty()) return false
+        if (t.contains("|") || t.contains("｜")) return true
+        return startsWithKnownPrefix(t)
+    }
+
+    private fun startsWithKnownPrefix(line: String): Boolean {
+        val lower = line.lowercase(Locale.ROOT)
+        return (addressPrefixes + notePrefixes).any { p ->
+            val pl = p.lowercase(Locale.ROOT)
+            lower.startsWith("$pl:") || lower.startsWith("$pl :") || lower.startsWith("$pl：")
+        }
+    }
+}
+
+object OrderStatusHelper {
     private val completedStatuses = setOf(
         "completed", "done", "delivered", "finished", "fulfilled"
     )
@@ -1010,37 +1124,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun isPlaceholderNote(text: String): Boolean {
-        val t = text.trim().lowercase(Locale.ROOT)
-        return t.isEmpty() ||
-            t == "ملاحظات إضافية حول الطلب أو الحجز" ||
-            t == "ملاحظات اضافية حول الطلب او الحجز" ||
-            t == "لا يوجد" ||
-            t == "لا توجد" ||
-            t == "-"
-    }
-
-    private fun extractNoteLineValue(line: String): String? {
-        val t = line.trim()
-        val lower = t.lowercase(Locale.ROOT)
-        val prefixes = listOf(
-            "ملاحظات إضافية (اختياري):",
-            "ملاحظات اضافية (اختياري):",
-            "ملاحظات إضافية:",
-            "ملاحظات اضافية:",
-            "ملاحظات:",
-            "ملاحظة:",
-            "ملاحظات إضافية",
-            "ملاحظات اضافية"
-        )
-        for (p in prefixes) {
-            if (lower.startsWith(p)) {
-                return t.substringAfter(":", "").substringAfter("：", "").trim()
-            }
-        }
-        return null
-    }
-
     private fun formatOrderDetailsForDisplay(rawDetails: String): String {
         val trimmed = rawDetails.trim()
         if (trimmed.isEmpty()) return ""
@@ -1141,6 +1224,7 @@ class MainActivity : AppCompatActivity() {
         if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
             return true
         }
+        if (OrderTextParser.isMergedAddressOrNoteLine(trimmed)) return true
 
         val lower = trimmed.lowercase(Locale.ROOT)
         val hiddenPrefixes = listOf(
@@ -1248,19 +1332,6 @@ class MainActivity : AppCompatActivity() {
         return rows
     }
 
-    private fun resolveOrderNote(order: OrderItem): String {
-        val direct = order.customerNotes.trim()
-        if (!isPlaceholderNote(direct)) return direct
-
-        for (rawLine in order.details.lines()) {
-            val extracted = extractNoteLineValue(rawLine)
-            if (extracted != null && !isPlaceholderNote(extracted)) {
-                return extracted
-            }
-        }
-        return ""
-    }
-
     private fun showOrderDialog(order: OrderItem) {
         if (isFinishing || isDestroyed) return
         try {
@@ -1281,25 +1352,28 @@ class MainActivity : AppCompatActivity() {
                     orderTimeOnce = line.substringAfter(":", "").substringAfter("：", "").trim()
                     continue
                 }
-                if (extractNoteLineValue(line) != null) continue
                 if (shouldHideFromOrderDialog(line)) continue
                 if (line !in sections.extraCustomerLines && sections.billingLines.none { line.startsWith(it.first) }) {
                     cleanedItemLines.add(line)
                 }
             }
 
-            val noteText = resolveOrderNote(order)
+            val parsedAddrNotes = OrderTextParser.parse(
+                rawNotes = order.customerNotes,
+                rawDetails = order.details,
+                explicitAddress = order.customerAddress
+            )
 
             val detailedAddressLines = mutableListOf<String>().apply {
-                if (!isReservation) {
-                    for (cLine in sections.extraCustomerLines) {
-                        if (!shouldHideFromOrderDialog(cLine)) add(cLine)
-                    }
+                if (!isReservation && parsedAddrNotes.address.isNotBlank()) {
+                    add(parsedAddrNotes.address)
                 }
             }
 
             val notesLines = mutableListOf<String>().apply {
-                if (noteText.isNotBlank()) add(noteText)
+                if (parsedAddrNotes.notes.isNotBlank()) {
+                    add(parsedAddrNotes.notes)
+                }
             }
 
             val customerLines = mutableListOf<String>().apply {
@@ -1432,6 +1506,7 @@ class MainActivity : AppCompatActivity() {
         val normalized = line.trim()
         if (normalized.isEmpty()) return true
         if (normalized.startsWith("http://") || normalized.startsWith("https://")) return true
+        if (OrderTextParser.isMergedAddressOrNoteLine(normalized)) return true
 
         val lower = normalized.lowercase(Locale.ROOT)
         if (
@@ -1467,16 +1542,10 @@ class MainActivity : AppCompatActivity() {
             "خصم", "الخصم", "كوبون", "الكوبون", "حساب الطلبات", "قيمة الطلب",
             "مجموع الأصناف", "مجموع الاصناف", "المجموع الفرعي", "المجموع النهائي", "الإجمالي", "صافي الطلب"
         )
-        val customerKeywords = listOf(
-            "العنوان التفصيلي", "عنوان", "العنوان", "منطقة", "المنطقة", "شارع", "الشارع",
-            "أقرب شارع", "اقرب شارع", "أقرب نقطة دالة", "اقرب نقطة دالة", "نقطة دالة"
-        )
 
         for (rawLine in formatted.lines()) {
             val line = rawLine.trim()
             if (shouldRemoveFromReceipt(line)) continue
-
-            if (extractNoteLineValue(line) != null) continue
 
             val matchedBilling = billingKeywords.any { kw ->
                 line.startsWith(kw) || line.contains("$kw:") || line.contains("$kw :")
@@ -1488,14 +1557,6 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     billingLines.add(line to "")
                 }
-                continue
-            }
-
-            val matchedCustomer = customerKeywords.any { kw ->
-                line.startsWith("$kw:") || line.startsWith("$kw :") || line.startsWith(kw) || line.contains(kw)
-            }
-            if (matchedCustomer) {
-                extraCustomerLines.add(line)
                 continue
             }
 
@@ -1522,7 +1583,11 @@ class MainActivity : AppCompatActivity() {
             val isReservation = OrderStatusHelper.isReservation(order)
             val sections = splitDetailsIntoSections(order.details)
             val rows = buildBillingRows(order)
-            val noteText = resolveOrderNote(order)
+            val parsedAddrNotes = OrderTextParser.parse(
+                rawNotes = order.customerNotes,
+                rawDetails = order.details,
+                explicitAddress = order.customerAddress
+            )
             val orderTimeHtml = if (order.orderDateTime.isNotBlank()) {
                 "<div class=\"order-time\">${escapeHtml(order.orderDateTime)}</div>"
             } else {
@@ -1542,25 +1607,22 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            val addressSectionHtml = if (!isReservation && sections.extraCustomerLines.isNotEmpty()) {
-                val addrRows = sections.extraCustomerLines.joinToString("") { cLine ->
-                    "<div class=\"line\">${escapeHtml(cLine)}</div>"
-                }
+            val addressSectionHtml = if (!isReservation && parsedAddrNotes.address.isNotBlank()) {
                 """
                     <div class="section-box">
                         <div class="section-title">العنوان التفصيلي</div>
-                        $addrRows
+                        <div class="line">${escapeHtml(parsedAddrNotes.address)}</div>
                     </div>
                 """.trimIndent()
             } else {
                 ""
             }
 
-            val notesSectionHtml = if (noteText.isNotBlank()) {
+            val notesSectionHtml = if (parsedAddrNotes.notes.isNotBlank()) {
                 """
                     <div class="section-box">
                         <div class="section-title">ملاحظات إضافية</div>
-                        <div class="line">${escapeHtml(noteText)}</div>
+                        <div class="line">${escapeHtml(parsedAddrNotes.notes)}</div>
                     </div>
                 """.trimIndent()
             } else {
@@ -1865,6 +1927,7 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         val resolvedNotes = srv.customerNotes.ifBlank { prev?.customerNotes.orEmpty() }
+                        val resolvedAddress = srv.customerAddress.ifBlank { prev?.customerAddress.orEmpty() }
 
                         srv.copy(
                             status = effectiveStatus,
@@ -1875,6 +1938,7 @@ class MainActivity : AppCompatActivity() {
                             driverLat = resolvedDriverLat,
                             driverLng = resolvedDriverLng,
                             customerNotes = resolvedNotes,
+                            customerAddress = resolvedAddress,
                             dispatchStatus = when {
                                 isReservation -> ""
                                 effectiveCompleted || effectiveDispatch == "delivered" -> "delivered"
@@ -1978,6 +2042,14 @@ class MainActivity : AppCompatActivity() {
                         "customer_notes",
                         obj.optString("note", obj.optString("order_note", ""))
                     )
+                )
+            ).trim()
+
+            val addressStr = obj.optString(
+                "address",
+                obj.optString(
+                    "customer_address",
+                    obj.optString("delivery_address", obj.optString("detailed_address", ""))
                 )
             ).trim()
 
@@ -2086,7 +2158,8 @@ class MainActivity : AppCompatActivity() {
                     trackingCode = trackingCode,
                     searchRadiusKm = searchRadiusKm,
                     orderType = resolvedOrderType,
-                    customerNotes = notesStr
+                    customerNotes = notesStr,
+                    customerAddress = addressStr
                 )
             )
         }
@@ -2193,10 +2266,10 @@ class MainActivity : AppCompatActivity() {
 
                 val isSuccess = responseCode in 200..299 && (
                     (jsonObj?.optBoolean("ok", false) == true) ||
-                    (jsonObj?.optBoolean("success", false) == true) ||
-                    rawBody.contains("\"ok\":true", ignoreCase = true) ||
-                    rawBody.contains("\"success\":true", ignoreCase = true)
-                )
+                        (jsonObj?.optBoolean("success", false) == true) ||
+                        rawBody.contains("\"ok\":true", ignoreCase = true) ||
+                        rawBody.contains("\"success\":true", ignoreCase = true)
+                    )
 
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
