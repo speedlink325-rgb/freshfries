@@ -1290,18 +1290,24 @@ class MainActivity : AppCompatActivity() {
 
             val noteText = resolveOrderNote(order)
 
+            val detailedAddressLines = mutableListOf<String>().apply {
+                if (!isReservation) {
+                    for (cLine in sections.extraCustomerLines) {
+                        if (!shouldHideFromOrderDialog(cLine)) add(cLine)
+                    }
+                }
+            }
+
+            val notesLines = mutableListOf<String>().apply {
+                if (noteText.isNotBlank()) add(noteText)
+            }
+
             val customerLines = mutableListOf<String>().apply {
                 add("الزبون: ${order.customerName}")
                 if (isReservation) add("نوع الطلب: حجز")
                 if (orderTimeOnce.isNotBlank()) add("وقت الطلب: $orderTimeOnce")
                 if (order.phone.isNotBlank()) add("الهاتف: ${order.phone}")
                 if (order.trackingCode.isNotBlank()) add("كود التتبع: ${order.trackingCode}")
-                if (noteText.isNotBlank()) add("ملاحظات: $noteText")
-                if (!isReservation) {
-                    for (cLine in sections.extraCustomerLines) {
-                        if (!shouldHideFromOrderDialog(cLine)) add(cLine)
-                    }
-                }
             }
 
             val itemLines = mutableListOf<String>().apply {
@@ -1332,6 +1338,12 @@ class MainActivity : AppCompatActivity() {
                 layoutDirection = View.LAYOUT_DIRECTION_RTL
                 setPadding(20, 20, 20, 10)
                 addView(createReceiptBox(this@MainActivity, "تفاصيل الزبون", customerLines))
+                if (detailedAddressLines.isNotEmpty()) {
+                    addView(createReceiptBox(this@MainActivity, "العنوان التفصيلي", detailedAddressLines))
+                }
+                if (notesLines.isNotEmpty()) {
+                    addView(createReceiptBox(this@MainActivity, "ملاحظات إضافية", notesLines))
+                }
                 addView(createReceiptBox(this@MainActivity, "تفاصيل الطلب", itemLines))
                 addView(
                     createReceiptBox(
@@ -1456,7 +1468,7 @@ class MainActivity : AppCompatActivity() {
             "مجموع الأصناف", "مجموع الاصناف", "المجموع الفرعي", "المجموع النهائي", "الإجمالي", "صافي الطلب"
         )
         val customerKeywords = listOf(
-            "عنوان", "العنوان", "منطقة", "المنطقة", "شارع", "الشارع",
+            "العنوان التفصيلي", "عنوان", "العنوان", "منطقة", "المنطقة", "شارع", "الشارع",
             "أقرب شارع", "اقرب شارع", "أقرب نقطة دالة", "اقرب نقطة دالة", "نقطة دالة"
         )
 
@@ -1528,14 +1540,31 @@ class MainActivity : AppCompatActivity() {
                 if (order.trackingCode.isNotBlank()) {
                     append("<div class=\"line\"><span class=\"bold\">كود التتبع:</span> ${escapeHtml(order.trackingCode)}</div>")
                 }
-                if (noteText.isNotBlank()) {
-                    append("<div class=\"line\"><span class=\"bold\">ملاحظات:</span> ${escapeHtml(noteText)}</div>")
+            }
+
+            val addressSectionHtml = if (!isReservation && sections.extraCustomerLines.isNotEmpty()) {
+                val addrRows = sections.extraCustomerLines.joinToString("") { cLine ->
+                    "<div class=\"line\">${escapeHtml(cLine)}</div>"
                 }
-                if (!isReservation) {
-                    for (cLine in sections.extraCustomerLines) {
-                        append("<div class=\"line\">${escapeHtml(cLine)}</div>")
-                    }
-                }
+                """
+                    <div class="section-box">
+                        <div class="section-title">العنوان التفصيلي</div>
+                        $addrRows
+                    </div>
+                """.trimIndent()
+            } else {
+                ""
+            }
+
+            val notesSectionHtml = if (noteText.isNotBlank()) {
+                """
+                    <div class="section-box">
+                        <div class="section-title">ملاحظات إضافية</div>
+                        <div class="line">${escapeHtml(noteText)}</div>
+                    </div>
+                """.trimIndent()
+            } else {
+                ""
             }
 
             val itemsSectionHtml = buildString {
@@ -1596,6 +1625,8 @@ class MainActivity : AppCompatActivity() {
                         <div class="section-title">تفاصيل الزبون</div>
                         $customerRowsHtml
                     </div>
+                    $addressSectionHtml
+                    $notesSectionHtml
                     <div class="section-box">
                         <div class="section-title">تفاصيل الطلب</div>
                         $itemsSectionHtml
