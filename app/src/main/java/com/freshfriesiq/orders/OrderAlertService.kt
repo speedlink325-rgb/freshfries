@@ -50,15 +50,20 @@ class OrderAlertService : Service() {
         private const val ACTIVITY_PREFS_NAME = "freshfries_activity_alert_prefs"
         private const val KEY_NOTIFIED_IDS = "notified_order_ids"
         private const val KEY_ACTIVITY_NOTIFIED_IDS = "activity_notified_order_ids"
+        private const val MAX_STORED_IDS = 300
     }
 
     private val handler = Handler(Looper.getMainLooper())
+
     @Volatile
     private var isAlertRinging = false
+
     @Volatile
     private var isPolling = false
+
     @Volatile
     private var isCheckingOrders = false
+
     @Volatile
     private var currentAudioTrack: AudioTrack? = null
 
@@ -87,19 +92,6 @@ class OrderAlertService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START_MONITOR -> {
-                if (!isPolling) {
-                    isPolling = true
-                    handler.removeCallbacks(backgroundPollRunnable)
-                    handler.post(backgroundPollRunnable)
-                }
-            }
-            ACTION_TRIGGER_ALERT -> {
-                val orderRef = intent.getStringExtra("order_ref").orEmpty()
-                val customerName = intent.getStringExtra("customer_name").orEmpty()
-                val isReservation = intent.getBooleanExtra("is_reservation", false)
-                startRingingAlert(orderRef, customerName, isReservation)
-            }
             ACTION_STOP_ALERT -> {
                 stopRingingAlert()
             }
@@ -110,7 +102,13 @@ class OrderAlertService : Service() {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
-            else -> {
+            ACTION_TRIGGER_ALERT -> {
+                val orderRef = intent.getStringExtra("order_ref").orEmpty()
+                val customerName = intent.getStringExtra("customer_name").orEmpty()
+                val isReservation = intent.getBooleanExtra("is_reservation", false)
+                startRingingAlert(orderRef, customerName, isReservation)
+            }
+            ACTION_START_MONITOR, null -> {
                 if (!isPolling) {
                     isPolling = true
                     handler.removeCallbacks(backgroundPollRunnable)
@@ -273,35 +271,23 @@ class OrderAlertService : Service() {
                     AudioFormat.ENCODING_PCM_16BIT
                 ).coerceAtLeast(pcmData.size * 2)
 
-                val track = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    AudioTrack.Builder()
-                        .setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ALARM)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .build()
-                        )
-                        .setAudioFormat(
-                            AudioFormat.Builder()
-                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                .setSampleRate(sampleRate)
-                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                                .build()
-                        )
-                        .setBufferSizeInBytes(minBufferSize)
-                        .setTransferMode(AudioTrack.MODE_STATIC)
-                        .build()
-                } else {
-                    @Suppress("DEPRECATION")
-                    AudioTrack(
-                        AudioManager.STREAM_ALARM,
-                        sampleRate,
-                        AudioFormat.CHANNEL_OUT_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT,
-                        minBufferSize,
-                        AudioTrack.MODE_STATIC
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
                     )
-                }
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBufferSize)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
 
                 currentAudioTrack = track
                 if (!isAlertRinging) {
@@ -382,8 +368,12 @@ class OrderAlertService : Service() {
                     }
                 }
 
-                notified.retainAll(activeAlertableIds)
-                prefs.edit().putStringSet(KEY_NOTIFIED_IDS, notified).apply()
+                val trimmedNotified = if (notified.size > MAX_STORED_IDS) {
+                    notified.toList().takeLast(MAX_STORED_IDS).toMutableSet()
+                } else {
+                    notified
+                }
+                prefs.edit().putStringSet(KEY_NOTIFIED_IDS, trimmedNotified).apply()
 
                 handler.post {
                     if (foundBrandNew) {
