@@ -3,6 +3,7 @@ package com.freshfriesiq.orders
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -1454,7 +1455,10 @@ class MainActivity : AppCompatActivity() {
             "خصم", "الخصم", "كوبون", "الكوبون", "حساب الطلبات", "قيمة الطلب",
             "مجموع الأصناف", "مجموع الاصناف", "المجموع الفرعي", "المجموع النهائي", "الإجمالي", "صافي الطلب"
         )
-        val customerKeywords = listOf("عنوان", "العنوان", "منطقة", "المنطقة", "شارع", "الشارع")
+        val customerKeywords = listOf(
+            "عنوان", "العنوان", "منطقة", "المنطقة", "شارع", "الشارع",
+            "أقرب شارع", "اقرب شارع", "أقرب نقطة دالة", "اقرب نقطة دالة", "نقطة دالة"
+        )
 
         for (rawLine in formatted.lines()) {
             val line = rawLine.trim()
@@ -1476,7 +1480,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             val matchedCustomer = customerKeywords.any { kw ->
-                line.startsWith("$kw:") || line.startsWith("$kw :") || line.startsWith(kw)
+                line.startsWith("$kw:") || line.startsWith("$kw :") || line.startsWith(kw) || line.contains(kw)
             }
             if (matchedCustomer) {
                 extraCustomerLines.add(line)
@@ -2214,3 +2218,4 @@ class MainActivity : AppCompatActivity() {
             }
         }.start()
     }
+}
