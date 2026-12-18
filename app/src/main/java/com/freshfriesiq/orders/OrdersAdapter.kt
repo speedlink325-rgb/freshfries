@@ -148,7 +148,7 @@ class OrdersAdapter(
         return disp in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
             OrderStatusHelper.isPickedUpOrDelivery(st) ||
             OrderStatusHelper.isCompleted(st) ||
-            (order.driverName.isNotBlank() && disp != "offered" && disp != "searching")
+            order.driverName.isNotBlank()
     }
 
     private fun resolveDriverTrackUrl(order: OrderItem): String {
@@ -185,8 +185,9 @@ class OrdersAdapter(
         return buildString {
             if (isReservation) append("نوع الطلب: حجز\n")
             if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
-            if (!isReservation && parsed.address.isNotBlank()) {
-                append("العنوان التفصيلي: ${parsed.address}\n")
+            if (!isReservation) {
+                val addrDisplay = parsed.address.ifBlank { "غير مرسل من السيرفر" }
+                append("العنوان التفصيلي: $addrDisplay\n")
             }
             if (parsed.notes.isNotBlank()) {
                 append("ملاحظات إضافية: ${parsed.notes}\n")
@@ -270,6 +271,9 @@ class OrdersAdapter(
                 order.driverPhone.takeIf { it.isNotBlank() }
             ).joinToString(" | ")
             holder.tvDriverDispatchStatus.visibility = View.VISIBLE
+            holder.tvDriverDispatchStatus.setTextColor(Color.parseColor("#166534"))
+            holder.tvDriverDispatchStatus.setBackgroundColor(Color.parseColor("#DCFCE7"))
+            holder.tvDriverDispatchStatus.setPadding(16, 8, 16, 8)
             holder.tvDriverDispatchStatus.text = if (extra.isNotBlank()) {
                 "تم تعيين سائق: $dName ($extra)"
             } else {
