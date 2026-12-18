@@ -17,7 +17,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import kotlin.math.abs
 import kotlin.math.max
 
 class OrdersAdapter(
@@ -174,9 +173,20 @@ class OrdersAdapter(
         }
     }
 
+    private fun isPlaceholderNote(text: String): Boolean {
+        val t = text.trim().lowercase(Locale.ROOT)
+        return t.isEmpty() ||
+            t == "ملاحظات إضافية حول الطلب أو الحجز" ||
+            t == "ملاحظات اضافية حول الطلب او الحجز" ||
+            t == "لا يوجد" ||
+            t == "لا توجد" ||
+            t == "-"
+    }
+
     private fun extractSummaryLines(order: OrderItem): String {
         val isReservation = OrderStatusHelper.isReservation(order)
         var addressLine = ""
+        var noteLine = order.customerNotes.trim()
         val addressPrefixes = listOf("العنوان", "عنوان", "المنطقة", "منطقة", "الشارع", "شارع")
 
         for (rawLine in order.details.lines()) {
@@ -191,6 +201,17 @@ class OrdersAdapter(
                     addressLine = if (value.isNotBlank()) "العنوان: $value" else line
                 }
             }
+            if (isPlaceholderNote(noteLine)) {
+                val lower = line.lowercase(Locale.ROOT)
+                if (
+                    lower.startsWith("ملاحظات إضافية") || lower.startsWith("ملاحظات اضافية") ||
+                    lower.startsWith("ملاحظات:") || lower.startsWith("ملاحظات :") ||
+                    lower.startsWith("ملاحظة:") || lower.startsWith("ملاحظة :")
+                ) {
+                    val valNote = line.substringAfter(":", "").substringAfter("：", "").trim()
+                    if (!isPlaceholderNote(valNote)) noteLine = valNote
+                }
+            }
         }
 
         val billing = OrderBillingHelper.computeBilling(order)
@@ -199,6 +220,7 @@ class OrdersAdapter(
             if (isReservation) append("نوع الطلب: حجز\n")
             if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
             if (!isReservation && addressLine.isNotBlank()) append("$addressLine\n")
+            if (!isPlaceholderNote(noteLine)) append("ملاحظات: $noteLine\n")
             append("حساب الطلبات: ${OrderBillingHelper.formatIqd(billing.itemsSubtotal)}\n")
             if (billing.discountAmount > 0L) append("الخصم: -${OrderBillingHelper.formatIqd(billing.discountAmount)}\n")
             if (!isReservation && billing.deliveryFee > 0L) append("أجرة التوصيل: ${OrderBillingHelper.formatIqd(billing.deliveryFee)}\n")
