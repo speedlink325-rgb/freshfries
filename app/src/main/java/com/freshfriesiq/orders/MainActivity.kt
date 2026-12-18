@@ -3,7 +3,6 @@ package com.freshfriesiq.orders
 import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -86,7 +85,8 @@ data class OrderItem(
     val finalTotalAmount: Long? = null,
     val trackingCode: String = "",
     val searchRadiusKm: Int = 1,
-    val orderType: String = ""
+    val orderType: String = "",
+    val customerNotes: String = ""
 )
 
 object OrderStatusHelper {
@@ -140,11 +140,6 @@ object OrderStatusHelper {
 
     fun isTerminal(status: String): Boolean =
         isCompleted(status) || isCancelled(status)
-
-    fun isActiveTabOrder(status: String): Boolean {
-        val s = normalize(status)
-        return s !in completedStatuses && s !in cancelledStatuses || s in activeStatuses
-    }
 
     fun shouldAlertForOrder(order: OrderItem, locallyCompletedIds: Set<String>): Boolean {
         if (order.id in locallyCompletedIds) return false
@@ -440,9 +435,6 @@ class MainActivity : AppCompatActivity() {
         val hasAssignedDriver = !isRes && isOrderAcceptedByDriver(order)
 
         if (!isRes && hasAssignedDriver) {
-            // المسار الأول (توصيل + تعيين سائق):
-            // "تأكيد استلام المندوب" ينهي الإجراء في برنامج المطعم فقط،
-            // ويبقي الطلب في حالة التوصيل (picked_up) لدى الزبون حتى يؤكد السائق تسليمه للزبون.
             updateOrderStatus(
                 orderId = order.id,
                 newStatus = "picked_up",
@@ -1017,6 +1009,37 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isPlaceholderNote(text: String): Boolean {
+        val t = text.trim().lowercase(Locale.ROOT)
+        return t.isEmpty() ||
+            t == "ملاحظات إضافية حول الطلب أو الحجز" ||
+            t == "ملاحظات اضافية حول الطلب او الحجز" ||
+            t == "لا يوجد" ||
+            t == "لا توجد" ||
+            t == "-"
+    }
+
+    private fun extractNoteLineValue(line: String): String? {
+        val t = line.trim()
+        val lower = t.lowercase(Locale.ROOT)
+        val prefixes = listOf(
+            "ملاحظات إضافية (اختياري):",
+            "ملاحظات اضافية (اختياري):",
+            "ملاحظات إضافية:",
+            "ملاحظات اضافية:",
+            "ملاحظات:",
+            "ملاحظة:",
+            "ملاحظات إضافية",
+            "ملاحظات اضافية"
+        )
+        for (p in prefixes) {
+            if (lower.startsWith(p)) {
+                return t.substringAfter(":", "").substringAfter("：", "").trim()
+            }
+        }
+        return null
+    }
+
     private fun formatOrderDetailsForDisplay(rawDetails: String): String {
         val trimmed = rawDetails.trim()
         if (trimmed.isEmpty()) return ""
@@ -1121,7 +1144,7 @@ class MainActivity : AppCompatActivity() {
         val lower = trimmed.lowercase(Locale.ROOT)
         val hiddenPrefixes = listOf(
             "الحالة", "رابط الموقع", "الموقع", "موقع التوصيل",
-            "الإحداثيات", "الاحداثيات", "ملاحظات", "ملاحظة",
+            "الإحداثيات", "الاحداثيات",
             "الوقت والتاريخ", "الوقت", "التاريخ", "الأصناف", "الاصناف"
         )
         if (hiddenPrefixes.any { prefix ->
@@ -1224,6 +1247,19 @@ class MainActivity : AppCompatActivity() {
         return rows
     }
 
+    private fun resolveOrderNote(order: OrderItem): String {
+        val direct = order.customerNotes.trim()
+        if (!isPlaceholderNote(direct)) return direct
+
+        for (rawLine in order.details.lines()) {
+            val extracted = extractNoteLineValue(rawLine)
+            if (extracted != null && !isPlaceholderNote(extracted)) {
+                return extracted
+            }
+        }
+        return ""
+    }
+
     private fun showOrderDialog(order: OrderItem) {
         if (isFinishing || isDestroyed) return
         try {
@@ -1244,11 +1280,14 @@ class MainActivity : AppCompatActivity() {
                     orderTimeOnce = line.substringAfter(":", "").substringAfter("：", "").trim()
                     continue
                 }
+                if (extractNoteLineValue(line) != null) continue
                 if (shouldHideFromOrderDialog(line)) continue
                 if (line !in sections.extraCustomerLines && sections.billingLines.none { line.startsWith(it.first) }) {
                     cleanedItemLines.add(line)
                 }
             }
+
+            val noteText = resolveOrderNote(order)
 
             val customerLines = mutableListOf<String>().apply {
                 add("الزبون: ${order.customerName}")
@@ -1256,6 +1295,7 @@ class MainActivity : AppCompatActivity() {
                 if (orderTimeOnce.isNotBlank()) add("وقت الطلب: $orderTimeOnce")
                 if (order.phone.isNotBlank()) add("الهاتف: ${order.phone}")
                 if (order.trackingCode.isNotBlank()) add("كود التتبع: ${order.trackingCode}")
+                if (noteText.isNotBlank()) add("ملاحظات: $noteText")
                 if (!isReservation) {
                     for (cLine in sections.extraCustomerLines) {
                         if (!shouldHideFromOrderDialog(cLine)) add(cLine)
@@ -1386,7 +1426,7 @@ class MainActivity : AppCompatActivity() {
             lower.startsWith("الموقع") || lower.startsWith("موقع التوصيل") || lower.startsWith("رابط الموقع") ||
             lower.startsWith("الإحداثيات") || lower.startsWith("الاحداثيات") || lower.startsWith("الوقت") ||
             lower.startsWith("التاريخ") || lower.startsWith("الوقت والتاريخ") || lower.startsWith("الأصناف") ||
-            lower.startsWith("الاصناف") || lower.startsWith("ملاحظات") || lower.startsWith("ملاحظة")
+            lower.startsWith("الاصناف")
         ) {
             return true
         }
@@ -1419,6 +1459,8 @@ class MainActivity : AppCompatActivity() {
         for (rawLine in formatted.lines()) {
             val line = rawLine.trim()
             if (shouldRemoveFromReceipt(line)) continue
+
+            if (extractNoteLineValue(line) != null) continue
 
             val matchedBilling = billingKeywords.any { kw ->
                 line.startsWith(kw) || line.contains("$kw:") || line.contains("$kw :")
@@ -1464,6 +1506,7 @@ class MainActivity : AppCompatActivity() {
             val isReservation = OrderStatusHelper.isReservation(order)
             val sections = splitDetailsIntoSections(order.details)
             val rows = buildBillingRows(order)
+            val noteText = resolveOrderNote(order)
             val orderTimeHtml = if (order.orderDateTime.isNotBlank()) {
                 "<div class=\"order-time\">${escapeHtml(order.orderDateTime)}</div>"
             } else {
@@ -1480,6 +1523,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (order.trackingCode.isNotBlank()) {
                     append("<div class=\"line\"><span class=\"bold\">كود التتبع:</span> ${escapeHtml(order.trackingCode)}</div>")
+                }
+                if (noteText.isNotBlank()) {
+                    append("<div class=\"line\"><span class=\"bold\">ملاحظات:</span> ${escapeHtml(noteText)}</div>")
                 }
                 if (!isReservation) {
                     for (cLine in sections.extraCustomerLines) {
@@ -1783,6 +1829,8 @@ class MainActivity : AppCompatActivity() {
                             else -> srv.completedAt
                         }
 
+                        val resolvedNotes = srv.customerNotes.ifBlank { prev?.customerNotes.orEmpty() }
+
                         srv.copy(
                             status = effectiveStatus,
                             completedAt = resolvedCompletedAt,
@@ -1791,6 +1839,7 @@ class MainActivity : AppCompatActivity() {
                             vehicleType = resolvedVehicle,
                             driverLat = resolvedDriverLat,
                             driverLng = resolvedDriverLng,
+                            customerNotes = resolvedNotes,
                             dispatchStatus = when {
                                 isReservation -> ""
                                 effectiveCompleted || effectiveDispatch == "delivered" -> "delivered"
@@ -1886,7 +1935,17 @@ class MainActivity : AppCompatActivity() {
                 else -> ""
             }.trim()
 
-            val notesStr = obj.optString("notes", obj.optString("order_notes", "")).trim()
+            val notesStr = obj.optString(
+                "notes",
+                obj.optString(
+                    "order_notes",
+                    obj.optString(
+                        "customer_notes",
+                        obj.optString("note", obj.optString("order_note", ""))
+                    )
+                )
+            ).trim()
+
             val isReservationFlag = obj.optBoolean("is_reservation", false)
             val isCompletedFlag = obj.optBoolean("is_completed", false)
             val rawOrderType = obj.optString(
@@ -1991,7 +2050,8 @@ class MainActivity : AppCompatActivity() {
                     finalTotalAmount = finalTotalAmount,
                     trackingCode = trackingCode,
                     searchRadiusKm = searchRadiusKm,
-                    orderType = resolvedOrderType
+                    orderType = resolvedOrderType,
+                    customerNotes = notesStr
                 )
             )
         }
@@ -2154,4 +2214,3 @@ class MainActivity : AppCompatActivity() {
             }
         }.start()
     }
-}
