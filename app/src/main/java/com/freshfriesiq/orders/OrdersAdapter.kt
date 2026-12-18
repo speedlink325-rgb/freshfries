@@ -1,4 +1,5 @@
 package com.freshfriesiq.orders
+
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -172,57 +173,24 @@ class OrdersAdapter(
         }
     }
 
-    private fun isPlaceholderNote(text: String): Boolean {
-        val t = text.trim().lowercase(Locale.ROOT)
-        return t.isEmpty() ||
-            t == "ملاحظات إضافية حول الطلب أو الحجز" ||
-            t == "ملاحظات اضافية حول الطلب او الحجز" ||
-            t == "لا يوجد" ||
-            t == "لا توجد" ||
-            t == "-"
-    }
-
     private fun extractSummaryLines(order: OrderItem): String {
         val isReservation = OrderStatusHelper.isReservation(order)
-        var addressLine = ""
-        var noteLine = order.customerNotes.trim()
-        val addressPrefixes = listOf(
-            "العنوان التفصيلي", "العنوان", "عنوان", "المنطقة", "منطقة", "الشارع", "شارع",
-            "أقرب شارع", "اقرب شارع", "أقرب نقطة دالة", "اقرب نقطة دالة", "نقطة دالة"
+        val parsed = OrderTextParser.parse(
+            rawNotes = order.customerNotes,
+            rawDetails = order.details,
+            explicitAddress = order.customerAddress
         )
-
-        for (rawLine in order.details.lines()) {
-            val line = rawLine.trim()
-            if (line.isEmpty()) continue
-            if (addressLine.isBlank()) {
-                val matchedAddr = addressPrefixes.any { prefix ->
-                    line.startsWith("$prefix:") || line.startsWith("$prefix :") || line.startsWith("$prefix：") || line.contains(prefix)
-                }
-                if (matchedAddr) {
-                    val value = line.substringAfter(":", "").substringAfter("：", "").trim()
-                    addressLine = if (value.isNotBlank()) "العنوان التفصيلي: $value" else line
-                }
-            }
-            if (isPlaceholderNote(noteLine)) {
-                val lower = line.lowercase(Locale.ROOT)
-                if (
-                    lower.startsWith("ملاحظات إضافية") || lower.startsWith("ملاحظات اضافية") ||
-                    lower.startsWith("ملاحظات:") || lower.startsWith("ملاحظات :") ||
-                    lower.startsWith("ملاحظة:") || lower.startsWith("ملاحظة :")
-                ) {
-                    val valNote = line.substringAfter(":", "").substringAfter("：", "").trim()
-                    if (!isPlaceholderNote(valNote)) noteLine = valNote
-                }
-            }
-        }
-
         val billing = OrderBillingHelper.computeBilling(order)
 
         return buildString {
             if (isReservation) append("نوع الطلب: حجز\n")
             if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
-            if (!isReservation && addressLine.isNotBlank()) append("$addressLine\n")
-            if (!isPlaceholderNote(noteLine)) append("ملاحظات إضافية: $noteLine\n")
+            if (!isReservation && parsed.address.isNotBlank()) {
+                append("العنوان التفصيلي: ${parsed.address}\n")
+            }
+            if (parsed.notes.isNotBlank()) {
+                append("ملاحظات إضافية: ${parsed.notes}\n")
+            }
             append("حساب الطلبات: ${OrderBillingHelper.formatIqd(billing.itemsSubtotal)}\n")
             if (billing.discountAmount > 0L) append("الخصم: -${OrderBillingHelper.formatIqd(billing.discountAmount)}\n")
             if (!isReservation && billing.deliveryFee > 0L) append("أجرة التوصيل: ${OrderBillingHelper.formatIqd(billing.deliveryFee)}\n")
