@@ -100,12 +100,17 @@ object OrderTextParser {
     private val addressPrefixes = listOf(
         "العنوان التفصيلي", "العنوان", "عنوان",
         "أقرب نقطة دالة", "اقرب نقطة دالة", "نقطة دالة",
-        "المنطقة", "منطقة", "الشارع", "شارع", "أقرب شارع", "اقرب شارع"
+        "المنطقة", "منطقة", "الشارع", "شارع", "أقرب شارع", "اقرب شارع",
+        "المحافظة", "محافظة", "الحي", "حي"
     )
 
     private val notePrefixes = listOf(
         "ملاحظات إضافية (اختياري)", "ملاحظات اضافية (اختياري)",
         "ملاحظات إضافية", "ملاحظات اضافية", "ملاحظات", "ملاحظة"
+    )
+
+    private val iraqiGeoHints = listOf(
+        "محافظة", "النجف", "الكوفة", "السهيلية", "كربلاء", "بغداد", "البصرة", "حي ", "شارع "
     )
 
     fun isPlaceholderNote(text: String): Boolean {
@@ -168,7 +173,11 @@ object OrderTextParser {
                 if (matchedNotePrefix != null) {
                     val valNote = seg.substringAfter(":", "").substringAfter("：", "").trim()
                     if (!isPlaceholderNote(valNote)) {
-                        noteParts.add(valNote)
+                        if (iraqiGeoHints.any { h -> valNote.contains(h, ignoreCase = true) }) {
+                            addressParts.add(valNote)
+                        } else {
+                            noteParts.add(valNote)
+                        }
                     }
                     continue
                 }
@@ -182,7 +191,11 @@ object OrderTextParser {
                     !lower.startsWith("المجموع النهائي") &&
                     !isPlaceholderNote(seg)
                 ) {
-                    noteParts.add(seg)
+                    if (iraqiGeoHints.any { h -> seg.contains(h, ignoreCase = true) }) {
+                        addressParts.add(seg)
+                    } else {
+                        noteParts.add(seg)
+                    }
                 }
             }
         }
@@ -830,7 +843,7 @@ class MainActivity : AppCompatActivity() {
         return disp in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
             OrderStatusHelper.isPickedUpOrDelivery(st) ||
             OrderStatusHelper.isCompleted(st) ||
-            (order.driverName.isNotBlank() && disp != "offered" && disp != "searching")
+            order.driverName.isNotBlank()
     }
 
     private fun stopDriverSearchForOrder(orderId: String) {
@@ -915,6 +928,12 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val billing = OrderBillingHelper.computeBilling(order)
+                val parsedAddr = OrderTextParser.parse(
+                    rawNotes = order.customerNotes,
+                    rawDetails = order.details,
+                    explicitAddress = order.customerAddress
+                )
+
                 val postData = buildString {
                     append("api_key=").append(URLEncoder.encode(apiKey, "UTF-8"))
                     append("&mode=").append(URLEncoder.encode("search_zone", "UTF-8"))
@@ -923,6 +942,9 @@ class MainActivity : AppCompatActivity() {
                     append("&order_ref=").append(URLEncoder.encode(order.displayNumber, "UTF-8"))
                     append("&customer_name=").append(URLEncoder.encode(order.customerName, "UTF-8"))
                     append("&customer_phone=").append(URLEncoder.encode(order.phone, "UTF-8"))
+                    if (parsedAddr.address.isNotBlank()) {
+                        append("&customer_address=").append(URLEncoder.encode(parsedAddr.address, "UTF-8"))
+                    }
                     if (order.latitude.isNotBlank()) append("&customer_lat=").append(URLEncoder.encode(order.latitude, "UTF-8"))
                     if (order.longitude.isNotBlank()) append("&customer_lng=").append(URLEncoder.encode(order.longitude, "UTF-8"))
                     append("&order_amount=").append(URLEncoder.encode(billing.itemsSubtotal.toString(), "UTF-8"))
@@ -1874,7 +1896,7 @@ class MainActivity : AppCompatActivity() {
                             effectiveDispatch in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
                                 OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) ||
                                 effectiveCompleted ||
-                                (srv.driverName.isNotBlank() && effectiveDispatch !in setOf("offered", "searching"))
+                                srv.driverName.isNotBlank()
                             )
 
                         val acceptedPreviously = !isReservation && prev != null &&
@@ -2045,13 +2067,13 @@ class MainActivity : AppCompatActivity() {
                 )
             ).trim()
 
-            val addressStr = obj.optString(
-                "address",
-                obj.optString(
-                    "customer_address",
-                    obj.optString("delivery_address", obj.optString("detailed_address", ""))
-                )
-            ).trim()
+            val addressStr = listOf(
+                "address", "customer_address", "delivery_address", "detailed_address",
+                "shipping_address", "full_address", "address_line", "street", "area",
+                "landmark", "nearest_landmark"
+            ).firstNotNullOfOrNull { key ->
+                obj.optString(key, "").trim().takeIf { it.isNotEmpty() }
+            }.orEmpty()
 
             val isReservationFlag = obj.optBoolean("is_reservation", false)
             val isCompletedFlag = obj.optBoolean("is_completed", false)
