@@ -187,14 +187,17 @@ class OrdersAdapter(
         val isReservation = OrderStatusHelper.isReservation(order)
         var addressLine = ""
         var noteLine = order.customerNotes.trim()
-        val addressPrefixes = listOf("العنوان", "عنوان", "المنطقة", "منطقة", "الشارع", "شارع")
+        val addressPrefixes = listOf(
+            "العنوان", "عنوان", "المنطقة", "منطقة", "الشارع", "شارع",
+            "أقرب شارع", "اقرب شارع", "أقرب نقطة دالة", "اقرب نقطة دالة", "نقطة دالة"
+        )
 
         for (rawLine in order.details.lines()) {
             val line = rawLine.trim()
             if (line.isEmpty()) continue
             if (addressLine.isBlank()) {
                 val matchedAddr = addressPrefixes.any { prefix ->
-                    line.startsWith("$prefix:") || line.startsWith("$prefix :") || line.startsWith("$prefix：")
+                    line.startsWith("$prefix:") || line.startsWith("$prefix :") || line.startsWith("$prefix：") || line.contains(prefix)
                 }
                 if (matchedAddr) {
                     val value = line.substringAfter(":", "").substringAfter("：", "").trim()
