@@ -1,5 +1,4 @@
 package com.freshfriesiq.orders
-
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -188,7 +187,7 @@ class OrdersAdapter(
         var addressLine = ""
         var noteLine = order.customerNotes.trim()
         val addressPrefixes = listOf(
-            "العنوان", "عنوان", "المنطقة", "منطقة", "الشارع", "شارع",
+            "العنوان التفصيلي", "العنوان", "عنوان", "المنطقة", "منطقة", "الشارع", "شارع",
             "أقرب شارع", "اقرب شارع", "أقرب نقطة دالة", "اقرب نقطة دالة", "نقطة دالة"
         )
 
@@ -201,7 +200,7 @@ class OrdersAdapter(
                 }
                 if (matchedAddr) {
                     val value = line.substringAfter(":", "").substringAfter("：", "").trim()
-                    addressLine = if (value.isNotBlank()) "العنوان: $value" else line
+                    addressLine = if (value.isNotBlank()) "العنوان التفصيلي: $value" else line
                 }
             }
             if (isPlaceholderNote(noteLine)) {
@@ -223,7 +222,7 @@ class OrdersAdapter(
             if (isReservation) append("نوع الطلب: حجز\n")
             if (order.phone.isNotBlank()) append("الهاتف: ${order.phone}\n")
             if (!isReservation && addressLine.isNotBlank()) append("$addressLine\n")
-            if (!isPlaceholderNote(noteLine)) append("ملاحظات: $noteLine\n")
+            if (!isPlaceholderNote(noteLine)) append("ملاحظات إضافية: $noteLine\n")
             append("حساب الطلبات: ${OrderBillingHelper.formatIqd(billing.itemsSubtotal)}\n")
             if (billing.discountAmount > 0L) append("الخصم: -${OrderBillingHelper.formatIqd(billing.discountAmount)}\n")
             if (!isReservation && billing.deliveryFee > 0L) append("أجرة التوصيل: ${OrderBillingHelper.formatIqd(billing.deliveryFee)}\n")
