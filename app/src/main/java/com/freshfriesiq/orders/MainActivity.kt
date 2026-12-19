@@ -58,6 +58,17 @@ enum class OrderFilterTab {
     COMPLETED
 }
 
+data class DriverOverride(
+    val driverId: Int,
+    val driverName: String,
+    val driverPhone: String,
+    val vehicleType: String,
+    val driverLat: String,
+    val driverLng: String,
+    val dispatchStatus: String,
+    val expiresAtMs: Long
+)
+
 data class OrderItem(
     val id: String,
     val displayNumber: String,
@@ -73,6 +84,8 @@ data class OrderItem(
     val longitude: String = "",
     val locationUrl: String = "",
     val dispatchStatus: String = "",
+    val driverAssigned: Boolean = false,
+    val driverId: Int = 0,
     val driverName: String = "",
     val driverPhone: String = "",
     val vehicleType: String = "",
@@ -466,6 +479,7 @@ class MainActivity : AppCompatActivity() {
     private val activeSearchRunnables = mutableMapOf<String, Runnable>()
     private val locallyCompletedIds = mutableSetOf<String>()
     private val recentStatusOverrides = mutableMapOf<String, Pair<String, Long>>()
+    private val recentDriverOverrides = mutableMapOf<String, DriverOverride>()
 
     private var tvStatus: TextView? = null
     private var btnStopAlarm: Button? = null
@@ -839,11 +853,11 @@ class MainActivity : AppCompatActivity() {
     private fun isOrderAcceptedByDriver(order: OrderItem): Boolean {
         if (OrderStatusHelper.isReservation(order)) return false
         val disp = OrderStatusHelper.normalize(order.dispatchStatus)
-        val st = OrderStatusHelper.normalize(order.status)
-        return disp in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
-            OrderStatusHelper.isPickedUpOrDelivery(st) ||
-            OrderStatusHelper.isCompleted(st) ||
-            order.driverName.isNotBlank()
+        return order.driverName.isNotBlank() ||
+            order.driverPhone.isNotBlank() ||
+            order.driverId > 0 ||
+            order.driverAssigned ||
+            disp in setOf("accepted", "picked_up", "delivered", "on_the_way", "handed_to_driver", "out_for_delivery")
     }
 
     private fun stopDriverSearchForOrder(orderId: String) {
@@ -967,6 +981,7 @@ class MainActivity : AppCompatActivity() {
                     (json?.optBoolean("accepted", false) == true)
 
                 if (isAccepted && json != null) {
+                    val dId = json.optInt("driver_id", 0)
                     val dName = json.optString("driver_name", "").trim()
                     val dPhone = json.optString("driver_phone", "").trim()
                     val dVehicle = json.optString("vehicle_type", "").trim()
@@ -976,9 +991,21 @@ class MainActivity : AppCompatActivity() {
                     mainHandler.post {
                         if (isFinishing || isDestroyed) return@post
                         stopDriverSearchForOrder(order.id)
+                        recentDriverOverrides[order.id] = DriverOverride(
+                            driverId = dId,
+                            driverName = dName,
+                            driverPhone = dPhone,
+                            vehicleType = dVehicle,
+                            driverLat = dLat,
+                            driverLng = dLng,
+                            dispatchStatus = "accepted",
+                            expiresAtMs = System.currentTimeMillis() + 30_000L
+                        )
                         val idx = allOrders.indexOfFirst { it.id == order.id }
                         if (idx != -1 && !OrderStatusHelper.isReservation(allOrders[idx])) {
                             allOrders[idx] = allOrders[idx].copy(
+                                driverAssigned = true,
+                                driverId = if (dId > 0) dId else allOrders[idx].driverId,
                                 driverName = if (dName.isNotBlank()) dName else allOrders[idx].driverName,
                                 driverPhone = if (dPhone.isNotBlank()) dPhone else allOrders[idx].driverPhone,
                                 vehicleType = if (dVehicle.isNotBlank()) dVehicle else allOrders[idx].vehicleType,
@@ -1823,6 +1850,8 @@ class MainActivity : AppCompatActivity() {
                     if (isFinishing || isDestroyed) return@post
 
                     val nowMs = System.currentTimeMillis()
+                    recentDriverOverrides.entries.removeIf { it.value.expiresAtMs <= nowMs }
+
                     val existingById = allOrders.associateBy { it.id }
                     val mergedOrders = parsedOrders.map { srv ->
                         val prev = existingById[srv.id]
@@ -1831,6 +1860,7 @@ class MainActivity : AppCompatActivity() {
 
                         if (srvCompleted || srvCancelled) {
                             locallyCompletedIds.remove(srv.id)
+                            recentDriverOverrides.remove(srv.id)
                         }
 
                         val isReservation = OrderStatusHelper.isReservation(srv)
@@ -1845,12 +1875,12 @@ class MainActivity : AppCompatActivity() {
 
                         val isPickedUpNow = !isReservation && !srvCompleted && (
                             OrderStatusHelper.isPickedUpOrDelivery(srvStatusNorm) ||
-                                srvDispatch in setOf("picked_up", "on_the_way", "handed_to_driver")
+                                srvDispatch in setOf("picked_up", "on_the_way", "handed_to_driver", "out_for_delivery")
                             )
 
                         val wasPickedUpBefore = !isReservation && !srvCompleted && (
                             OrderStatusHelper.isPickedUpOrDelivery(prevStatusNorm) ||
-                                prevDispatchNorm in setOf("picked_up", "on_the_way", "handed_to_driver")
+                                prevDispatchNorm in setOf("picked_up", "on_the_way", "handed_to_driver", "out_for_delivery")
                             )
 
                         val lockedAsCompletedLocally = srv.id in locallyCompletedIds && !srvCancelled
@@ -1882,28 +1912,37 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         val effectiveCompleted = OrderStatusHelper.isCompleted(effectiveStatus)
+                        val driverOverride = if (!isReservation && !srvCancelled) recentDriverOverrides[srv.id] else null
+
+                        val serverHasDriverInfo = srv.driverName.isNotBlank() ||
+                            srv.driverPhone.isNotBlank() ||
+                            srv.driverId > 0 ||
+                            srv.driverAssigned
+                        if (serverHasDriverInfo && driverOverride != null) {
+                            recentDriverOverrides.remove(srv.id)
+                        }
+
                         val effectiveDispatch = when {
                             isReservation -> ""
                             effectiveCompleted || srvDispatch == "delivered" -> "delivered"
                             OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) || isPickedUpNow -> "picked_up"
-                            srvDispatch in setOf("accepted", "on_the_way") -> "accepted"
+                            srvDispatch in setOf("accepted", "on_the_way", "handed_to_driver", "out_for_delivery") -> srvDispatch
+                            driverOverride != null -> driverOverride.dispatchStatus
                             else -> srv.dispatchStatus
                         }
 
                         val activeRadius = activeSearchRadiusByOrder[srv.id]
 
                         val acceptedByServer = !isReservation && (
-                            effectiveDispatch in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
-                                OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) ||
-                                effectiveCompleted ||
-                                srv.driverName.isNotBlank()
+                            serverHasDriverInfo ||
+                                effectiveDispatch in setOf("accepted", "picked_up", "delivered", "on_the_way", "handed_to_driver", "out_for_delivery")
                             )
 
                         val acceptedPreviously = !isReservation && prev != null &&
                             isOrderAcceptedByDriver(prev) &&
                             !OrderStatusHelper.isCancelled(effectiveStatus)
 
-                        val finalAccepted = acceptedByServer || acceptedPreviously
+                        val finalAccepted = acceptedByServer || driverOverride != null || acceptedPreviously
 
                         val isSearchingNow = !isReservation &&
                             !effectiveCompleted &&
@@ -1912,31 +1951,33 @@ class MainActivity : AppCompatActivity() {
                             !OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) &&
                             (activeSearchRunnables.containsKey(srv.id) || effectiveDispatch in setOf("searching", "offered"))
 
+                        val resolvedDriverId = if (finalAccepted) {
+                            when {
+                                srv.driverId > 0 -> srv.driverId
+                                driverOverride != null && driverOverride.driverId > 0 -> driverOverride.driverId
+                                else -> prev?.driverId ?: 0
+                            }
+                        } else 0
+
                         val resolvedDriverName = if (finalAccepted) {
-                            srv.driverName.ifBlank { prev?.driverName.orEmpty() }
-                        } else {
-                            ""
-                        }
+                            srv.driverName.ifBlank { driverOverride?.driverName.orEmpty() }.ifBlank { prev?.driverName.orEmpty() }
+                        } else ""
+
                         val resolvedDriverPhone = if (finalAccepted) {
-                            srv.driverPhone.ifBlank { prev?.driverPhone.orEmpty() }
-                        } else {
-                            ""
-                        }
+                            srv.driverPhone.ifBlank { driverOverride?.driverPhone.orEmpty() }.ifBlank { prev?.driverPhone.orEmpty() }
+                        } else ""
+
                         val resolvedVehicle = if (finalAccepted) {
-                            srv.vehicleType.ifBlank { prev?.vehicleType.orEmpty() }
-                        } else {
-                            ""
-                        }
+                            srv.vehicleType.ifBlank { driverOverride?.vehicleType.orEmpty() }.ifBlank { prev?.vehicleType.orEmpty() }
+                        } else ""
+
                         val resolvedDriverLat = if (finalAccepted) {
-                            srv.driverLat.ifBlank { prev?.driverLat.orEmpty() }
-                        } else {
-                            ""
-                        }
+                            srv.driverLat.ifBlank { driverOverride?.driverLat.orEmpty() }.ifBlank { prev?.driverLat.orEmpty() }
+                        } else ""
+
                         val resolvedDriverLng = if (finalAccepted) {
-                            srv.driverLng.ifBlank { prev?.driverLng.orEmpty() }
-                        } else {
-                            ""
-                        }
+                            srv.driverLng.ifBlank { driverOverride?.driverLng.orEmpty() }.ifBlank { prev?.driverLng.orEmpty() }
+                        } else ""
 
                         if (isReservation || effectiveCompleted || finalAccepted || OrderStatusHelper.isTerminal(effectiveStatus) || OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus)) {
                             stopDriverSearchForOrder(srv.id)
@@ -1954,6 +1995,8 @@ class MainActivity : AppCompatActivity() {
                         srv.copy(
                             status = effectiveStatus,
                             completedAt = resolvedCompletedAt,
+                            driverAssigned = finalAccepted,
+                            driverId = resolvedDriverId,
                             driverName = resolvedDriverName,
                             driverPhone = resolvedDriverPhone,
                             vehicleType = resolvedVehicle,
@@ -1965,7 +2008,7 @@ class MainActivity : AppCompatActivity() {
                                 isReservation -> ""
                                 effectiveCompleted || effectiveDispatch == "delivered" -> "delivered"
                                 OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) || effectiveDispatch == "picked_up" -> "picked_up"
-                                finalAccepted -> "accepted"
+                                finalAccepted -> if (effectiveDispatch.isNotBlank()) effectiveDispatch else "accepted"
                                 isSearchingNow -> "searching"
                                 else -> effectiveDispatch
                             },
@@ -2120,6 +2163,13 @@ class MainActivity : AppCompatActivity() {
             ).trim()
 
             val dispatchStatus = if (isResItem) "" else obj.optString("dispatch_status", "").trim()
+            val driverAssigned = if (isResItem) false else when (val rawAssign = obj.opt("driver_assigned")) {
+                is Boolean -> rawAssign
+                is Number -> rawAssign.toInt() != 0
+                is String -> rawAssign.trim().lowercase(Locale.ROOT) in setOf("1", "true", "yes")
+                else -> false
+            }
+            val driverId = if (isResItem) 0 else obj.optInt("driver_id", 0)
             val driverName = if (isResItem) "" else obj.optString("driver_name", "").trim()
             val driverPhone = if (isResItem) "" else obj.optString("driver_phone", "").trim()
             val vehicleType = if (isResItem) "" else obj.optString("vehicle_type", "").trim()
@@ -2166,6 +2216,8 @@ class MainActivity : AppCompatActivity() {
                     longitude = longitude,
                     locationUrl = locationUrl,
                     dispatchStatus = dispatchStatus,
+                    driverAssigned = driverAssigned,
+                    driverId = driverId,
                     driverName = driverName,
                     driverPhone = driverPhone,
                     vehicleType = vehicleType,
