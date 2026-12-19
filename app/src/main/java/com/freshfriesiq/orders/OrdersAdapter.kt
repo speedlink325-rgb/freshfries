@@ -141,14 +141,18 @@ class OrdersAdapter(
             disp in setOf("picked_up", "handed_to_driver", "out_for_delivery", "on_the_way")
     }
 
+    private fun hasRealDriverInfo(order: OrderItem): Boolean {
+        return order.driverName.isNotBlank() ||
+            order.driverPhone.isNotBlank() ||
+            order.driverId > 0 ||
+            order.driverAssigned
+    }
+
     private fun isDriverAccepted(order: OrderItem): Boolean {
         if (OrderStatusHelper.isReservation(order)) return false
         val disp = OrderStatusHelper.normalize(order.dispatchStatus)
-        val st = OrderStatusHelper.normalize(order.status)
-        return disp in setOf("accepted", "picked_up", "delivered", "on_the_way") ||
-            OrderStatusHelper.isPickedUpOrDelivery(st) ||
-            OrderStatusHelper.isCompleted(st) ||
-            order.driverName.isNotBlank()
+        return hasRealDriverInfo(order) ||
+            disp in setOf("accepted", "picked_up", "delivered", "on_the_way", "handed_to_driver", "out_for_delivery")
     }
 
     private fun resolveDriverTrackUrl(order: OrderItem): String {
@@ -265,10 +269,15 @@ class OrdersAdapter(
             normalizedDispatch in setOf("searching", "offered")
 
         if (acceptedDriver) {
-            val dName = if (order.driverName.isNotBlank()) order.driverName else "سائق"
+            val dName = when {
+                order.driverName.isNotBlank() -> order.driverName
+                order.driverPhone.isNotBlank() -> order.driverPhone
+                order.driverId > 0 -> "كابتن #${order.driverId}"
+                else -> "سائق معيّن"
+            }
             val extra = listOfNotNull(
                 order.vehicleType.takeIf { it.isNotBlank() },
-                order.driverPhone.takeIf { it.isNotBlank() }
+                order.driverPhone.takeIf { it.isNotBlank() && it != dName }
             ).joinToString(" | ")
             holder.tvDriverDispatchStatus.visibility = View.VISIBLE
             holder.tvDriverDispatchStatus.setTextColor(Color.parseColor("#166534"))
