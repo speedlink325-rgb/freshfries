@@ -270,6 +270,9 @@ object OrderStatusHelper {
     fun isPreparing(status: String): Boolean =
         normalize(status) in setOf("accepted", "confirmed", "preparing", "cooking")
 
+    fun isReady(status: String): Boolean =
+        normalize(status) in setOf("ready", "ready_waiting_driver")
+
     fun isPickedUpOrDelivery(status: String): Boolean =
         normalize(status) in setOf("picked_up", "handed_to_driver", "out_for_delivery", "on_the_way")
 
@@ -480,6 +483,7 @@ class MainActivity : AppCompatActivity() {
     private val locallyCompletedIds = mutableSetOf<String>()
     private val recentStatusOverrides = mutableMapOf<String, Pair<String, Long>>()
     private val recentDriverOverrides = mutableMapOf<String, DriverOverride>()
+    private val inFlightStatusUpdates = mutableSetOf<String>()
 
     private var tvStatus: TextView? = null
     private var btnStopAlarm: Button? = null
@@ -1500,7 +1504,7 @@ class MainActivity : AppCompatActivity() {
                     builder.setPositiveButton("طباعة") { _, _ -> printThermalReceipt(order) }
                     builder.setNegativeButton("جاهز") { _, _ -> updateOrderStatus(order.id, "ready") }
                 }
-                OrderStatusHelper.isPickedUpOrDelivery(order.status) || OrderStatusHelper.normalize(order.status) == "ready" -> {
+                OrderStatusHelper.isPickedUpOrDelivery(order.status) || OrderStatusHelper.isReady(order.status) -> {
                     val dialogCompleteLabel = when {
                         isReservation -> "تم تسليم طلب الحجز للزبون"
                         acceptedDriver -> "تأكيد استلام المندوب"
@@ -1861,6 +1865,7 @@ class MainActivity : AppCompatActivity() {
                         if (srvCompleted || srvCancelled) {
                             locallyCompletedIds.remove(srv.id)
                             recentDriverOverrides.remove(srv.id)
+                            recentStatusOverrides.remove(srv.id)
                         }
 
                         val isReservation = OrderStatusHelper.isReservation(srv)
@@ -1883,26 +1888,37 @@ class MainActivity : AppCompatActivity() {
                                 prevDispatchNorm in setOf("picked_up", "on_the_way", "handed_to_driver", "out_for_delivery")
                             )
 
+                        val isReadyNow = !isReservation && !srvCompleted && !srvCancelled && !isPickedUpNow && (
+                            OrderStatusHelper.isReady(srvStatusNorm) || OrderStatusHelper.isReady(srvDispatch)
+                            )
+
                         val lockedAsCompletedLocally = srv.id in locallyCompletedIds && !srvCancelled
 
                         val effectiveStatus = when {
                             srvCompleted -> "delivered"
                             srvCancelled -> "cancelled"
-                            isPickedUpNow && !OrderStatusHelper.isPickedUpOrDelivery(srvStatusNorm) -> "picked_up"
+                            isPickedUpNow -> "picked_up"
                             wasPickedUpBefore && !OrderStatusHelper.isTerminal(srvStatusNorm) -> "picked_up"
+                            isReadyNow -> "ready"
                             else -> {
                                 val overrideEntry = recentStatusOverrides[srv.id]
                                 if (overrideEntry != null && overrideEntry.second > nowMs) {
                                     val ovNorm = OrderStatusHelper.normalize(overrideEntry.first)
                                     val serverProgressedPastOverride =
-                                        (ovNorm == "preparing" && (srvStatusNorm == "ready" || OrderStatusHelper.isPickedUpOrDelivery(srvStatusNorm) || OrderStatusHelper.isCompleted(srvStatusNorm))) ||
-                                            (ovNorm == "ready" && (OrderStatusHelper.isPickedUpOrDelivery(srvStatusNorm) || OrderStatusHelper.isCompleted(srvStatusNorm))) ||
-                                            (OrderStatusHelper.isPickedUpOrDelivery(ovNorm) && OrderStatusHelper.isCompleted(srvStatusNorm))
+                                        (ovNorm == "preparing" && (isReadyNow || isPickedUpNow || srvCompleted)) ||
+                                            (ovNorm == "ready" && (isPickedUpNow || srvCompleted)) ||
+                                            (OrderStatusHelper.isPickedUpOrDelivery(ovNorm) && srvCompleted)
                                     if (srvStatusNorm == ovNorm || serverProgressedPastOverride) {
                                         recentStatusOverrides.remove(srv.id)
                                         srv.status
                                     } else {
-                                        overrideEntry.first
+                                        // لا تسمح لـ preparing أن يطغى على ready القادم من السيرفر
+                                        if (ovNorm == "preparing" && isReadyNow) {
+                                            recentStatusOverrides.remove(srv.id)
+                                            "ready"
+                                        } else {
+                                            overrideEntry.first
+                                        }
                                     }
                                 } else {
                                     recentStatusOverrides.remove(srv.id)
@@ -1926,6 +1942,7 @@ class MainActivity : AppCompatActivity() {
                             isReservation -> ""
                             effectiveCompleted || srvDispatch == "delivered" -> "delivered"
                             OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) || isPickedUpNow -> "picked_up"
+                            OrderStatusHelper.isReady(effectiveStatus) || isReadyNow -> "ready"
                             srvDispatch in setOf("accepted", "on_the_way", "handed_to_driver", "out_for_delivery") -> srvDispatch
                             driverOverride != null -> driverOverride.dispatchStatus
                             else -> srv.dispatchStatus
@@ -1935,7 +1952,7 @@ class MainActivity : AppCompatActivity() {
 
                         val acceptedByServer = !isReservation && (
                             serverHasDriverInfo ||
-                                effectiveDispatch in setOf("accepted", "picked_up", "delivered", "on_the_way", "handed_to_driver", "out_for_delivery")
+                                effectiveDispatch in setOf("accepted", "ready", "picked_up", "delivered", "on_the_way", "handed_to_driver", "out_for_delivery")
                             )
 
                         val acceptedPreviously = !isReservation && prev != null &&
@@ -2008,6 +2025,7 @@ class MainActivity : AppCompatActivity() {
                                 isReservation -> ""
                                 effectiveCompleted || effectiveDispatch == "delivered" -> "delivered"
                                 OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) || effectiveDispatch == "picked_up" -> "picked_up"
+                                OrderStatusHelper.isReady(effectiveStatus) || effectiveDispatch == "ready" -> "ready"
                                 finalAccepted -> if (effectiveDispatch.isNotBlank()) effectiveDispatch else "accepted"
                                 isSearchingNow -> "searching"
                                 else -> effectiveDispatch
@@ -2072,8 +2090,11 @@ class MainActivity : AppCompatActivity() {
 
             val id = obj.optString("id", obj.optString("order_id", i.toString())).trim()
             val displayNumber = obj.optString(
-                "order_number",
-                obj.optString("display_number", obj.optString("code", id))
+                "order_code",
+                obj.optString(
+                    "order_number",
+                    obj.optString("display_number", obj.optString("code", id))
+                )
             ).trim().ifEmpty { id }
 
             val customerName = obj.optString(
@@ -2249,9 +2270,13 @@ class MainActivity : AppCompatActivity() {
     ) {
         if (orderId.isBlank()) return
 
+        val flightKey = "$orderId:$newStatus"
+        if (!inFlightStatusUpdates.add(flightKey)) return
+
         notifiedOrderIds.add(orderId)
         saveNotifiedOrderIds()
 
+        val targetOrderSnapshot = allOrders.find { it.id == orderId }
         val isFinalDeliveryCompletion = newStatus == "completed" || newStatus == "delivered"
         val isFinishingInRestaurantApp = isFinalDeliveryCompletion || completeInAppOnly
 
@@ -2279,7 +2304,11 @@ class MainActivity : AppCompatActivity() {
 
             allOrders[immediateIdx] = current.copy(
                 status = effectiveNewStatus,
-                dispatchStatus = if (completeInAppOnly && OrderStatusHelper.isPickedUpOrDelivery(effectiveNewStatus)) "picked_up" else current.dispatchStatus,
+                dispatchStatus = when {
+                    completeInAppOnly && OrderStatusHelper.isPickedUpOrDelivery(effectiveNewStatus) -> "picked_up"
+                    effectiveNewStatus == "ready" -> "ready"
+                    else -> current.dispatchStatus
+                },
                 acceptedAt = if (newStatus == "preparing" && current.acceptedAt.isBlank()) nowStr else current.acceptedAt,
                 completedAt = if (isFinishingInRestaurantApp && current.completedAt.isBlank()) nowStr else current.completedAt
             )
@@ -2306,7 +2335,16 @@ class MainActivity : AppCompatActivity() {
                 val postData = buildString {
                     append("api_key=").append(URLEncoder.encode(apiKey, "UTF-8"))
                     append("&order_id=").append(URLEncoder.encode(orderId, "UTF-8"))
+                    if (targetOrderSnapshot?.trackingCode?.isNotBlank() == true) {
+                        append("&tracking_code=").append(URLEncoder.encode(targetOrderSnapshot.trackingCode, "UTF-8"))
+                    }
+                    if (targetOrderSnapshot?.displayNumber?.isNotBlank() == true) {
+                        append("&order_code=").append(URLEncoder.encode(targetOrderSnapshot.displayNumber, "UTF-8"))
+                    }
                     append("&status=").append(URLEncoder.encode(newStatus, "UTF-8"))
+                    if (newStatus == "ready") {
+                        append("&dispatch_status=").append(URLEncoder.encode("ready", "UTF-8"))
+                    }
                     if (completeInAppOnly) {
                         append("&driver_picked_up=1")
                         append("&customer_completed=0")
@@ -2346,6 +2384,7 @@ class MainActivity : AppCompatActivity() {
                     )
 
                 mainHandler.post {
+                    inFlightStatusUpdates.remove(flightKey)
                     if (isFinishing || isDestroyed) return@post
 
                     if (isSuccess) {
@@ -2379,6 +2418,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (t: Throwable) {
                 mainHandler.post {
+                    inFlightStatusUpdates.remove(flightKey)
                     if (!isFinishing || isDestroyed) {
                         recentStatusOverrides.remove(orderId)
                         if (isFinishingInRestaurantApp) {
