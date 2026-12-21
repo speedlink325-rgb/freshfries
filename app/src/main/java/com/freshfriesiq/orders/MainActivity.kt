@@ -1961,7 +1961,6 @@ class MainActivity : AppCompatActivity() {
                                         recentStatusOverrides.remove(srv.id)
                                         srv.status
                                     } else {
-                                        // لا تسمح لـ preparing أن يطغى على ready القادم من السيرفر
                                         if (ovNorm == "preparing" && isReadyNow) {
                                             recentStatusOverrides.remove(srv.id)
                                             "ready"
@@ -2219,7 +2218,8 @@ class MainActivity : AppCompatActivity() {
                 obj.optString("order_time", obj.optString("date_time", obj.optString("time", "")))
             ).trim()
             val acceptedAt = obj.optString("accepted_at", obj.optString("preparing_at", "")).trim()
-            val completedAt = obj.optString("completed_at", obj.optString("delivered_at", obj.optString("ready_at", ""))).trim()
+            // فصل ready_at عن completedAt حتى لا يُعامل الحجز الجاهز كمكتمل
+            val completedAt = obj.optString("completed_at", obj.optString("delivered_at", "")).trim()
 
             val isResItem = resolvedOrderType.equals("reservation", ignoreCase = true) ||
                 resolvedOrderType.contains("حجز", ignoreCase = true) ||
@@ -2326,6 +2326,7 @@ class MainActivity : AppCompatActivity() {
         saveNotifiedOrderIds()
 
         val targetOrderSnapshot = allOrders.find { it.id == orderId }
+        val isReservationOrder = targetOrderSnapshot != null && OrderStatusHelper.isReservation(targetOrderSnapshot)
         val isFinalDeliveryCompletion = newStatus == "completed" || newStatus == "delivered"
         val isFinishingInRestaurantApp = isFinalDeliveryCompletion || completeInAppOnly
 
@@ -2354,6 +2355,7 @@ class MainActivity : AppCompatActivity() {
             allOrders[immediateIdx] = current.copy(
                 status = effectiveNewStatus,
                 dispatchStatus = when {
+                    isReservationOrder -> ""
                     completeInAppOnly && OrderStatusHelper.isPickedUpOrDelivery(effectiveNewStatus) -> "picked_up"
                     effectiveNewStatus == "ready" -> "ready"
                     else -> current.dispatchStatus
@@ -2390,8 +2392,12 @@ class MainActivity : AppCompatActivity() {
                     if (targetOrderSnapshot?.displayNumber?.isNotBlank() == true) {
                         append("&order_code=").append(URLEncoder.encode(targetOrderSnapshot.displayNumber, "UTF-8"))
                     }
+                    if (isReservationOrder) {
+                        append("&order_type=").append(URLEncoder.encode("reservation", "UTF-8"))
+                        append("&is_reservation=1")
+                    }
                     append("&status=").append(URLEncoder.encode(newStatus, "UTF-8"))
-                    if (newStatus == "ready") {
+                    if (newStatus == "ready" && !isReservationOrder) {
                         append("&dispatch_status=").append(URLEncoder.encode("ready", "UTF-8"))
                     }
                     if (completeInAppOnly) {
