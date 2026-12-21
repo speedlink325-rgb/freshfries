@@ -1937,7 +1937,6 @@ class MainActivity : AppCompatActivity() {
                                 prevDispatchNorm in setOf("picked_up", "on_the_way", "handed_to_driver", "out_for_delivery")
                             )
 
-                        // السماح بحالة ready للحجوزات أيضاً وعدم اشتراط dispatchStatus
                         val isReadyNow = !srvCompleted && !srvCancelled && !isPickedUpNow && (
                             OrderStatusHelper.isReady(srvStatusNorm) ||
                                 (!isReservation && OrderStatusHelper.isReady(srvDispatch))
@@ -1989,10 +1988,10 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         val effectiveDispatch = when {
-                            isReservation -> ""
                             effectiveCompleted || srvDispatch == "delivered" -> "delivered"
                             OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) || isPickedUpNow -> "picked_up"
                             OrderStatusHelper.isReady(effectiveStatus) || isReadyNow -> "ready"
+                            isReservation -> ""
                             srvDispatch in setOf("accepted", "on_the_way", "handed_to_driver", "out_for_delivery") -> srvDispatch
                             driverOverride != null -> driverOverride.dispatchStatus
                             else -> srv.dispatchStatus
@@ -2072,10 +2071,10 @@ class MainActivity : AppCompatActivity() {
                             customerNotes = resolvedNotes,
                             customerAddress = resolvedAddress,
                             dispatchStatus = when {
-                                isReservation -> ""
                                 effectiveCompleted || effectiveDispatch == "delivered" -> "delivered"
                                 OrderStatusHelper.isPickedUpOrDelivery(effectiveStatus) || effectiveDispatch == "picked_up" -> "picked_up"
                                 OrderStatusHelper.isReady(effectiveStatus) || effectiveDispatch == "ready" -> "ready"
+                                isReservation -> ""
                                 finalAccepted -> if (effectiveDispatch.isNotBlank()) effectiveDispatch else "accepted"
                                 isSearchingNow -> "searching"
                                 else -> effectiveDispatch
@@ -2331,7 +2330,7 @@ class MainActivity : AppCompatActivity() {
         val isFinalDeliveryCompletion = newStatus == "completed" || newStatus == "delivered"
         val isFinishingInRestaurantApp = isFinalDeliveryCompletion || completeInAppOnly
 
-        if (newStatus == "preparing" || newStatus == "cancelled" || isFinishingInRestaurantApp) {
+        if (newStatus == "preparing" || newStatus == "ready" || newStatus == "cancelled" || isFinishingInRestaurantApp) {
             stopContinuousAlarm()
         }
         if (OrderStatusHelper.isTerminal(newStatus) || isFinishingInRestaurantApp) {
@@ -2356,9 +2355,9 @@ class MainActivity : AppCompatActivity() {
             allOrders[immediateIdx] = current.copy(
                 status = effectiveNewStatus,
                 dispatchStatus = when {
-                    isReservationOrder -> ""
                     completeInAppOnly && OrderStatusHelper.isPickedUpOrDelivery(effectiveNewStatus) -> "picked_up"
                     effectiveNewStatus == "ready" -> "ready"
+                    isReservationOrder -> ""
                     else -> current.dispatchStatus
                 },
                 acceptedAt = if (newStatus == "preparing" && current.acceptedAt.isBlank()) nowStr else current.acceptedAt,
@@ -2398,8 +2397,12 @@ class MainActivity : AppCompatActivity() {
                         append("&is_reservation=1")
                     }
                     append("&status=").append(URLEncoder.encode(newStatus, "UTF-8"))
-                    if (newStatus == "ready" && !isReservationOrder) {
-                        append("&dispatch_status=").append(URLEncoder.encode("ready", "UTF-8"))
+                    if (newStatus == "ready") {
+                        if (!isReservationOrder) {
+                            append("&dispatch_status=").append(URLEncoder.encode("ready", "UTF-8"))
+                        } else {
+                            append("&status_note=").append(URLEncoder.encode("الحجز جاهز بانتظار استلامك", "UTF-8"))
+                        }
                     }
                     if (completeInAppOnly) {
                         append("&driver_picked_up=1")
