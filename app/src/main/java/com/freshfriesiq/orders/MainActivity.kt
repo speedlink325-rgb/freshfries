@@ -549,6 +549,7 @@ class MainActivity : AppCompatActivity() {
                 onCompleteClick = { order -> handleCompleteButtonAction(order) },
                 onCancelClick = { order -> updateOrderStatus(order.id, "cancelled") },
                 onAssignDriverClick = { order -> startNearestDriverDispatch(order) },
+                onCancelDriverSearchClick = { order -> cancelDriverSearch(order) },
                 onPrintClick = { order -> printThermalReceipt(order) }
             )
             adapter = ordersAdapter
@@ -856,12 +857,60 @@ class MainActivity : AppCompatActivity() {
 
     private fun isOrderAcceptedByDriver(order: OrderItem): Boolean {
         if (OrderStatusHelper.isReservation(order)) return false
-        val disp = OrderStatusHelper.normalize(order.dispatchStatus)
-        return order.driverName.isNotBlank() ||
-            order.driverPhone.isNotBlank() ||
-            order.driverId > 0 ||
-            order.driverAssigned ||
-            disp in setOf("accepted", "picked_up", "delivered", "on_the_way", "handed_to_driver", "out_for_delivery")
+        val cleanName = order.driverName.trim()
+        val cleanPhone = order.driverPhone.trim()
+        val invalid = setOf(
+            "none", "null", "n/a", "na", "undefined", "0",
+            "driver", "courier", "assigned driver", "external courier", "no driver",
+            "سائق", "مندوب", "سائق معين", "سائق معيّن", "تم تعيين سائق", "تعيين سائق",
+            "مندوب freshfries", "مندوب فريش فرايز", "سائق freshfries", "سائق فريش فرايز",
+            "freshfries", "فريش فرايز", "فرش فرايز",
+            "بدون سائق", "لا يوجد سائق", "غير محدد", "توصيل خارجي", "مندوب خارجي"
+        )
+        val hasName = cleanName.isNotEmpty() && cleanName.lowercase(Locale.ROOT) !in invalid
+        val hasPhone = cleanPhone.isNotEmpty() && cleanPhone.lowercase(Locale.ROOT) !in invalid
+        return hasName || hasPhone || order.driverId > 0
+    }
+
+    private fun cancelDriverSearch(order: OrderItem) {
+        stopDriverSearchForOrder(order.id)
+        recentDriverOverrides.remove(order.id)
+
+        val idx = allOrders.indexOfFirst { it.id == order.id }
+        if (idx != -1) {
+            allOrders[idx] = allOrders[idx].copy(
+                dispatchStatus = if (OrderStatusHelper.isReady(allOrders[idx].status)) "ready" else "",
+                driverAssigned = false,
+                driverId = 0,
+                driverName = "",
+                driverPhone = "",
+                searchRadiusKm = 1
+            )
+            refreshDisplayedOrders()
+        }
+        Toast.makeText(this, "تم إلغاء البحث عن سائق للطلب #${order.displayNumber}", Toast.LENGTH_SHORT).show()
+
+        Thread {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(assignDriverUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                }
+                val body = "api_key=" + URLEncoder.encode(apiKey, "UTF-8") +
+                    "&mode=cancel_search" +
+                    "&store_id=" + URLEncoder.encode(defaultStoreId, "UTF-8") +
+                    "&order_id=" + URLEncoder.encode(order.id, "UTF-8")
+                OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(body); it.flush() }
+                conn.responseCode
+            } catch (_: Throwable) {
+            } finally {
+                try { conn?.disconnect() } catch (_: Throwable) {}
+            }
+        }.start()
     }
 
     private fun stopDriverSearchForOrder(orderId: String) {
@@ -2419,7 +2468,7 @@ class MainActivity : AppCompatActivity() {
             } catch (t: Throwable) {
                 mainHandler.post {
                     inFlightStatusUpdates.remove(flightKey)
-                    if (!isFinishing || isDestroyed) {
+                    if (!isFinishing && !isDestroyed) {
                         recentStatusOverrides.remove(orderId)
                         if (isFinishingInRestaurantApp) {
                             locallyCompletedIds.remove(orderId)
