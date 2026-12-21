@@ -1937,8 +1937,10 @@ class MainActivity : AppCompatActivity() {
                                 prevDispatchNorm in setOf("picked_up", "on_the_way", "handed_to_driver", "out_for_delivery")
                             )
 
-                        val isReadyNow = !isReservation && !srvCompleted && !srvCancelled && !isPickedUpNow && (
-                            OrderStatusHelper.isReady(srvStatusNorm) || OrderStatusHelper.isReady(srvDispatch)
+                        // السماح بحالة ready للحجوزات أيضاً وعدم اشتراط dispatchStatus
+                        val isReadyNow = !srvCompleted && !srvCancelled && !isPickedUpNow && (
+                            OrderStatusHelper.isReady(srvStatusNorm) ||
+                                (!isReservation && OrderStatusHelper.isReady(srvDispatch))
                             )
 
                         val lockedAsCompletedLocally = srv.id in locallyCompletedIds && !srvCancelled
@@ -2218,7 +2220,6 @@ class MainActivity : AppCompatActivity() {
                 obj.optString("order_time", obj.optString("date_time", obj.optString("time", "")))
             ).trim()
             val acceptedAt = obj.optString("accepted_at", obj.optString("preparing_at", "")).trim()
-            // فصل ready_at عن completedAt حتى لا يُعامل الحجز الجاهز كمكتمل
             val completedAt = obj.optString("completed_at", obj.optString("delivered_at", "")).trim()
 
             val isResItem = resolvedOrderType.equals("reservation", ignoreCase = true) ||
@@ -2339,7 +2340,7 @@ class MainActivity : AppCompatActivity() {
 
         val nowStr = currentBaghdadTimestamp()
         val nowMs = System.currentTimeMillis()
-        recentStatusOverrides[orderId] = newStatus to (nowMs + 25_000L)
+        recentStatusOverrides[orderId] = newStatus to (nowMs + 60_000L)
 
         if (isFinishingInRestaurantApp) {
             locallyCompletedIds.add(orderId)
