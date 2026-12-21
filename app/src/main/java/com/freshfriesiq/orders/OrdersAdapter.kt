@@ -28,6 +28,7 @@ class OrdersAdapter(
     private val onCompleteClick: (OrderItem) -> Unit,
     private val onCancelClick: (OrderItem) -> Unit,
     private val onAssignDriverClick: (OrderItem) -> Unit,
+    private val onCancelDriverSearchClick: (OrderItem) -> Unit,
     private val onPrintClick: (OrderItem) -> Unit
 ) : RecyclerView.Adapter<OrdersAdapter.OrderViewHolder>() {
 
@@ -74,6 +75,7 @@ class OrdersAdapter(
         val btnComplete: Button = itemView.findViewById(R.id.btnComplete)
         val btnCancel: Button = itemView.findViewById(R.id.btnCancel)
         val btnAssignDriver: Button = itemView.findViewById(R.id.btnAssignDriver)
+        val btnCancelDriverSearch: Button = itemView.findViewById(R.id.btnCancelDriverSearch)
         val btnTrackDriver: Button = itemView.findViewById(R.id.btnTrackDriver)
         val btnPrint: Button = itemView.findViewById(R.id.btnPrint)
         var currentOrder: OrderItem? = null
@@ -142,17 +144,24 @@ class OrdersAdapter(
     }
 
     private fun hasRealDriverInfo(order: OrderItem): Boolean {
-        return order.driverName.isNotBlank() ||
-            order.driverPhone.isNotBlank() ||
-            order.driverId > 0 ||
-            order.driverAssigned
+        val cleanName = order.driverName.trim()
+        val cleanPhone = order.driverPhone.trim()
+        val invalid = setOf(
+            "none", "null", "n/a", "na", "undefined", "0",
+            "driver", "courier", "assigned driver", "external courier", "no driver",
+            "سائق", "مندوب", "سائق معين", "سائق معيّن", "تم تعيين سائق", "تعيين سائق",
+            "مندوب freshfries", "مندوب فريش فرايز", "سائق freshfries", "سائق فريش فرايز",
+            "freshfries", "فريش فرايز", "فرش فرايز",
+            "بدون سائق", "لا يوجد سائق", "غير محدد", "توصيل خارجي", "مندوب خارجي"
+        )
+        val hasValidName = cleanName.isNotEmpty() && cleanName.lowercase(Locale.ROOT) !in invalid
+        val hasValidPhone = cleanPhone.isNotEmpty() && cleanPhone.lowercase(Locale.ROOT) !in invalid
+        return hasValidName || hasValidPhone || order.driverId > 0
     }
 
     private fun isDriverAccepted(order: OrderItem): Boolean {
         if (OrderStatusHelper.isReservation(order)) return false
-        val disp = OrderStatusHelper.normalize(order.dispatchStatus)
-        return hasRealDriverInfo(order) ||
-            disp in setOf("accepted", "picked_up", "delivered", "on_the_way", "handed_to_driver", "out_for_delivery")
+        return hasRealDriverInfo(order)
     }
 
     private fun resolveDriverTrackUrl(order: OrderItem): String {
@@ -294,10 +303,11 @@ class OrdersAdapter(
         }
 
         holder.btnAssignDriver.text = if (isSearchingDriver) {
-            "جاري البحث عن اقرب سائق"
+            "جاري البحث عن أقرب سائق (${order.searchRadiusKm} كم)..."
         } else {
             "تعيين سائق"
         }
+        holder.btnCancelDriverSearch.visibility = if (isSearchingDriver) View.VISIBLE else View.GONE
 
         holder.btnComplete.text = when {
             isReservation -> "تم تسليم طلب الحجز للزبون"
@@ -396,6 +406,7 @@ class OrdersAdapter(
                 holder.btnReady.visibility = View.GONE
                 holder.btnComplete.visibility = View.GONE
                 holder.btnAssignDriver.visibility = View.GONE
+                holder.btnCancelDriverSearch.visibility = View.GONE
                 holder.btnPrint.visibility = View.VISIBLE
             }
             isPickedUpStatus || normalizedStatus == "ready" -> {
@@ -420,6 +431,7 @@ class OrdersAdapter(
                 holder.btnReady.visibility = View.GONE
                 holder.btnComplete.visibility = View.GONE
                 holder.btnAssignDriver.visibility = View.GONE
+                holder.btnCancelDriverSearch.visibility = View.GONE
                 holder.btnPrint.visibility = View.GONE
             }
             else -> {
@@ -437,6 +449,7 @@ class OrdersAdapter(
         holder.btnComplete.setOnClickListener { holder.currentOrder?.let(onCompleteClick) }
         holder.btnCancel.setOnClickListener { holder.currentOrder?.let(onCancelClick) }
         holder.btnAssignDriver.setOnClickListener { holder.currentOrder?.let(onAssignDriverClick) }
+        holder.btnCancelDriverSearch.setOnClickListener { holder.currentOrder?.let(onCancelDriverSearchClick) }
         holder.btnPrint.setOnClickListener { holder.currentOrder?.let(onPrintClick) }
     }
 
